@@ -1,0 +1,85 @@
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Optional, List, Tuple
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    name: str
+    results_root: str = "results"
+
+
+@dataclass(frozen=True)
+class IOConfig:
+    input_wav: str
+    seconds: Optional[int] = None
+    fs_target: int = 16000
+    seed: int = 0
+    save_error_wav: bool = True
+
+
+@dataclass(frozen=True)
+class FXLMSConfig:
+    Lw: int = 512
+    mu0: float = 0.01
+    eps: float = 1e-6
+    leak: float = 1e-5
+    clip_y: float = 1.0
+    delta_max: float = 0.05
+
+
+@dataclass(frozen=True)
+class PrimaryPathConfig:
+    distance_m: float = 0.80
+    tail_ms: float = 32.0
+    reflections: List[Tuple[float, float]] = None  # [(extra_dist, gain), ...]
+
+
+@dataclass(frozen=True)
+class SecondaryRingConfig:
+    offset_samples: int = 20
+    length: int = 10
+    gain: float = 0.05
+
+
+@dataclass(frozen=True)
+class SecondaryPathConfig:
+    d_SE: float = 0.10
+    impl_delay_ms: float = 1.5
+    L: int = 256
+    lp_ms: float = 0.15
+    ring: SecondaryRingConfig = SecondaryRingConfig()
+
+
+@dataclass(frozen=True)
+class PathsConfig:
+    primary: PrimaryPathConfig
+    secondary: SecondaryPathConfig
+
+
+@dataclass(frozen=True)
+class SecondaryIDConfig:
+    enable: bool = True
+    id_seconds: float = 1.5
+    Lhat: int = 256
+    mu_id: float = 0.2
+    snr_db: float = 25.0
+    band: Tuple[float, float] = (30.0, 1800.0)
+    frac_delay_jitter: float = 0.25
+    extra_int_delay_choices: List[int] = None
+    mild_nonlinear: float = 0.02
+
+
+@dataclass(frozen=True)
+class AnalysisConfig:
+    make_plots: bool = True
+
+
+@dataclass(frozen=True)
+class ExperimentConfig:
+    run: RunConfig
+    io: IOConfig
+    fxlms: FXLMSConfig
+    paths: PathsConfig
+    secondary_id: SecondaryIDConfig
+    analysis: AnalysisConfig

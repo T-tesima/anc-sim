@@ -1,0 +1,50 @@
+run:
+  name: "wind_baseline"
+  results_root: "results"
+
+io:
+  input_wav: "wind.wav"
+  seconds: 60
+  fs_target: 16000
+  seed: 0
+  save_error_wav: true
+
+fxlms:
+  Lw: 512
+  mu0: 0.01
+  eps: 1.0e-6
+  leak: 1.0e-5
+  clip_y: 1.0
+  delta_max: 0.05
+
+paths:
+  primary:
+    distance_m: 0.80
+    tail_ms: 32
+    reflections:
+      - [1.6, 0.25]
+      - [3.2, 0.12]
+
+  secondary:
+    d_SE: 0.10
+    impl_delay_ms: 1.5
+    L: 256
+    lp_ms: 0.15
+    ring:
+      offset_samples: 20
+      length: 10
+      gain: 0.05
+
+secondary_id:
+  enable: true
+  id_seconds: 1.5
+  Lhat: 256
+  mu_id: 0.2
+  snr_db: 25.0
+  band: [30.0, 1800.0]
+  frac_delay_jitter: 0.25
+  extra_int_delay_choices: [-2, -1, 0, 1, 2]
+  mild_nonlinear: 0.02
+
+analysis:
+  make_plots: true
