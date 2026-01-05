@@ -47,6 +47,7 @@ Thumbs.db
 # Results / outputs (IMPORTANT)
 # =====================================================
 results/
+inputs/
 *.npz
 *.npy
 *.wav
