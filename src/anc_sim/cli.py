@@ -16,6 +16,6 @@ def main() -> None:
     cfg, _base_dir = load_experiment_config(config_path)
 
     out = run_from_config(cfg, config_path=config_path)
-    # runnerがreturnする形に合わせて表示（NotImplemented中はここに到達しません）
+    # runnerがreturnする形に合わせて表示
     if out is not None and isinstance(out, dict) and "run_dir" in out:
         print(f"Saved results to: {out['run_dir']}")
