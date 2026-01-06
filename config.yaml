@@ -26,7 +26,7 @@ paths:
       - [3.2, 0.12]
 
   secondary:
-    d_SE: 0.80
+    d_SE: 0.10
     impl_delay_ms: 1.5
     L: 512
     lp_ms: 0.15
@@ -36,14 +36,14 @@ paths:
       gain: 0.05
 
 secondary_id:
-  enable: false
+  enable: true           # true: NLMS同定, false: 理想
   id_seconds: 2.0
   Lhat: 256
   mu_id: 0.2
+  eps: 1.0e-6
+  leak: 0.0
   snr_db: 25.0
   band: [30.0, 1800.0]
-  frac_delay_jitter: 0.25
-  extra_int_delay_choices: [-2, -1, 0, 1, 2]
   mild_nonlinear: 0.02
 
 analysis:
