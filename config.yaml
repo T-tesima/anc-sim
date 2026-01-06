@@ -26,9 +26,9 @@ paths:
       - [3.2, 0.12]
 
   secondary:
-    d_SE: 0.10
+    d_SE: 0.80
     impl_delay_ms: 1.5
-    L: 256
+    L: 512
     lp_ms: 0.15
     ring:
       offset_samples: 20
@@ -36,7 +36,7 @@ paths:
       gain: 0.05
 
 secondary_id:
-  enable: true
+  enable: false
   id_seconds: 2.0
   Lhat: 256
   mu_id: 0.2

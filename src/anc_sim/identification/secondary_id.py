@@ -1,209 +1,72 @@
+# src/anc_sim/identification/secondary_id_nlms.py
 from __future__ import annotations
 import numpy as np
+from scipy.signal import butter, filtfilt
 
-
-def _make_multisine(
-    fs: int,
-    N: int,
-    fmin: float,
-    fmax: float,
-    df_hz: float,
-    rng: np.random.Generator,
-    phase_mode: str = "random",
-    amplitude_shape: str = "flat",
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    周期マルチサイン u[n] を生成（Nサンプルで周期）
-    - 励振周波数は FFT bin に厳密に乗るように df_hz を使って配置
-    - phase_mode: "random" (基本) / "schroeder" (ピーク低めになりやすい)
-    - amplitude_shape: "flat" / "pinkish"（低域を少し強め）
-    Returns:
-      u: time signal (length N)
-      bins: excited FFT bin indices
-    """
-    kmin = int(np.ceil(fmin / fs * N))
-    kmax = int(np.floor(fmax / fs * N))
-    if kmax <= kmin + 1:
-        raise ValueError("Band too narrow or N too small for the requested fmin/fmax.")
-
-    # df_hz に合わせて bin を間引き（実測で「線スペクトル」を置く感じ）
-    # df_hz が 0 のときは全bin励振
-    if df_hz is None or df_hz <= 0:
-        bins = np.arange(kmin, kmax + 1, dtype=int)
-    else:
-        step = max(1, int(round(df_hz / (fs / N))))
-        bins = np.arange(kmin, kmax + 1, step, dtype=int)
-
-    # 振幅（周波数ごと）
-    if amplitude_shape == "flat":
-        A = np.ones_like(bins, dtype=np.float64)
-    elif amplitude_shape == "pinkish":
-        # 低域をやや強め（1/sqrt(f)）
-        freqs = bins * fs / N
-        A = 1.0 / np.sqrt(np.maximum(freqs, 1e-6))
-        A /= np.max(A)
-    else:
-        raise ValueError("amplitude_shape must be 'flat' or 'pinkish'.")
-
-    # 位相
-    if phase_mode == "random":
-        phi = rng.uniform(0, 2*np.pi, size=len(bins))
-    elif phase_mode == "schroeder":
-        # Schroeder位相（経験的に crest factor が下がりやすい）
-        # phi_k = -pi * k*(k-1)/M
-        M = len(bins)
-        m = np.arange(M)
-        phi = -np.pi * m * (m - 1) / max(M, 1)
-    else:
-        raise ValueError("phase_mode must be 'random' or 'schroeder'.")
-
-    n = np.arange(N, dtype=np.float64)
-    u = np.zeros(N, dtype=np.float64)
-
-    # 正弦の和（振幅Aと位相phi）
-    for k, Ak, ph in zip(bins, A, phi):
-        u += Ak * np.sin(2*np.pi * k * n / N + ph)
-
-    # 正規化（ピークを1程度に）
-    u /= (np.max(np.abs(u)) + 1e-12)
-    return u, bins
-
-
-def _apply_bandpass_like_drive_chain(
-    u: np.ndarray,
-    drive_gain: float,
-    rng: np.random.Generator,
-    jitter_frac: float,
-    jitter_int_choices: list[int] | None,
-) -> np.ndarray:
-    """
-    実測っぽい「駆動系・同期ズレ」を u 側に入れる（推定器が見ている入力にズレがある想定）
-    - 分数サンプル jitter（簡易近似）
-    - 整数サンプル jitter
-    """
-    u_use = u.astype(np.float64) * float(drive_gain)
-
-    # 分数ジッタ（簡易）：0～jitter_fracサンプル程度の移動を“近似”
-    if jitter_frac and jitter_frac > 0:
-        Dj = rng.uniform(-abs(jitter_frac), abs(jitter_frac))
-        # ここは簡易。厳密には分数遅延FIRをかけるのが理想だが、
-        # FRF推定では「微小位相ズレ」が目的なので簡易で十分リアルに効く
-        if Dj > 0:
-            # 少し遅らせる
-            shift = int(np.floor(Dj))
-            if shift > 0:
-                u_use = np.concatenate([np.zeros(shift), u_use[:-shift]])
-        elif Dj < 0:
-            # 少し進める
-            shift = int(np.floor(-Dj))
-            if shift > 0:
-                u_use = np.concatenate([u_use[shift:], np.zeros(shift)])
-
-    # 整数ジッタ
-    if jitter_int_choices:
-        dint = int(rng.choice(jitter_int_choices))
-        if dint > 0:
-            u_use = np.concatenate([np.zeros(dint), u_use[:-dint]])
-        elif dint < 0:
-            u_use = np.concatenate([u_use[-dint:], np.zeros(-dint)])
-
-    return u_use
-
-
-def identify_secondary_path_multisine(
+def identify_secondary_path(
     true_s: np.ndarray,
     fs: int,
     Lhat: int = 256,
-    id_seconds: float = 2.0,
+    id_seconds: float = 1.5,
+    mu_id: float = 0.2,
+    eps: float = 1e-6,
+    leak: float = 0.0,
+    snr_db: float = 35.0,
     band: tuple[float, float] = (30.0, 1800.0),
-    df_hz: float = 5.0,
-    n_avg: int = 4,
-    phase_mode: str = "random",      # "random" or "schroeder"
-    amplitude_shape: str = "flat",   # "flat" or "pinkish"
-    drive_gain: float = 0.8,
-    snr_db: float = 30.0,
-    mild_nonlinear: float = 0.01,
-    mic_noise_floor: float = 0.0,
-    jitter_frac: float = 0.2,
-    jitter_int_choices: list[int] | None = None,
-    regularize: float = 1e-8,
+    mild_nonlinear: float = 0.0,
     seed: int | None = None,
 ) -> np.ndarray:
+    """
+    Offline NLMS identification of secondary path:
+      u -> (true_s) -> y_obs  を生成し、NLMSで FIR(長さLhat) を同定して返す。
+    実測っぽさ:
+      - 入力を帯域制限
+      - 出力にSNR相当の観測ノイズ
+      - (任意) 軽い非線形
+    """
     rng = np.random.default_rng(seed)
-    if jitter_int_choices is None:
-        jitter_int_choices = [-2, -1, 0, 1, 2]
+    N = max(1, int(id_seconds * fs))
 
-    fmin, fmax = float(band[0]), float(band[1])
-    Nid = max(int(id_seconds * fs), 1)
+    # identification input (band-limited noise)
+    u = rng.standard_normal(N).astype(np.float64)
 
-    N = max(256, (Nid // max(1, int(n_avg))))
-    N = int(N)
+    f1, f2 = float(band[0]), float(band[1])
+    f1n = max(f1 / (fs / 2), 1e-6)
+    f2n = min(f2 / (fs / 2), 0.99)
+    if f2n > f1n:
+        b, a = butter(4, [f1n, f2n], btype="bandpass")
+        u = filtfilt(b, a, u)
 
-    u_one, bins = _make_multisine(
-        fs=fs, N=N, fmin=fmin, fmax=fmax, df_hz=df_hz,
-        rng=rng, phase_mode=phase_mode, amplitude_shape=amplitude_shape
-    )
+    u /= (np.max(np.abs(u)) + 1e-12)
 
-    # ✅ rfft の長さ（Nが偶数なら N//2+1）
-    N_rfft = N // 2 + 1
+    # true output
+    y_clean = np.convolve(u, true_s, mode="full")[:N]
+    if mild_nonlinear and mild_nonlinear > 0:
+        y_clean = y_clean + float(mild_nonlinear) * (y_clean ** 3)
 
-    # ✅ accumulator は rfft 長で作る
-    U_acc = np.zeros(N_rfft, dtype=np.complex128)
-    Y_acc = np.zeros(N_rfft, dtype=np.complex128)
-
-    # 観測ノイズ設定（SNR）
-    u_drive_ideal = _apply_bandpass_like_drive_chain(
-        u_one, drive_gain=drive_gain, rng=rng,
-        jitter_frac=0.0, jitter_int_choices=None
-    )
-    y_ideal = np.convolve(u_drive_ideal, true_s, mode="full")[:N]
-    sig_pow = float(np.mean(y_ideal**2) + 1e-18)
+    # add observation noise (SNR)
+    sig_pow = float(np.mean(y_clean ** 2) + 1e-18)
     snr_lin = 10.0 ** (float(snr_db) / 10.0)
     noise_pow = sig_pow / snr_lin
+    y_obs = y_clean + rng.standard_normal(N) * np.sqrt(noise_pow)
 
-    for _ in range(int(n_avg)):
-        g = float(drive_gain) * (1.0 + rng.uniform(-0.05, 0.05))
-        u_use = _apply_bandpass_like_drive_chain(
-            u_one, drive_gain=g, rng=rng,
-            jitter_frac=jitter_frac, jitter_int_choices=jitter_int_choices
-        )
+    # NLMS FIR identification
+    L = int(Lhat)
+    w = np.zeros(L, dtype=np.float64)
+    u_buf = np.zeros(L, dtype=np.float64)
 
-        y = np.convolve(u_use, true_s, mode="full")[:N]
-        if mild_nonlinear and mild_nonlinear > 0:
-            y = y + float(mild_nonlinear) * (y ** 3)
+    for n in range(N):
+        u_buf[1:] = u_buf[:-1]
+        u_buf[0] = u[n]
 
-        v = rng.standard_normal(N) * np.sqrt(noise_pow)
-        if mic_noise_floor and mic_noise_floor > 0:
-            v = v + rng.standard_normal(N) * float(mic_noise_floor)
+        y_hat = float(np.dot(w, u_buf))
+        e = float(y_obs[n] - y_hat)
 
-        y_obs = y + v
+        p = float(np.dot(u_buf, u_buf))
+        if p < 1e-12:
+            continue
 
-        w = np.hanning(N).astype(np.float64)
-        u_w = u_use * w
-        y_w = y_obs * w
+        mu = float(mu_id) / (float(eps) + p)
+        w = (1.0 - float(leak)) * w + mu * e * u_buf
 
-        # ✅ n=N を明示（安全）
-        U = np.fft.rfft(u_w, n=N)
-        Y = np.fft.rfft(y_w, n=N)
-
-        U_acc += U
-        Y_acc += Y
-
-    U_mean = U_acc / max(1, int(n_avg))
-    Y_mean = Y_acc / max(1, int(n_avg))
-
-    H = np.zeros_like(U_mean, dtype=np.complex128)
-    reg = float(regularize)
-
-    for k in bins:
-        if 0 <= k < len(H):
-            denom = (np.abs(U_mean[k])**2 + reg)
-            H[k] = Y_mean[k] * np.conj(U_mean[k]) / denom
-
-    h_full = np.fft.irfft(H, n=N).astype(np.float64)
-
-    taper = np.hanning(min(N, max(16, 2*Lhat))).astype(np.float64)
-    h_full[:len(taper)] *= taper
-
-    h_hat = h_full[:int(Lhat)].copy()
-    return h_hat
+    return w

@@ -60,14 +60,17 @@ class PathsConfig:
 @dataclass(frozen=True)
 class SecondaryIDConfig:
     enable: bool = True
+
+    # NLMS identification params
     id_seconds: float = 1.5
     Lhat: int = 256
     mu_id: float = 0.2
-    snr_db: float = 25.0
-    band: Tuple[float, float] = (30.0, 1800.0)
-    frac_delay_jitter: float = 0.25
-    extra_int_delay_choices: List[int] = None
-    mild_nonlinear: float = 0.02
+    eps: float = 1e-6
+    leak: float = 0.0
+
+    snr_db: float = 35.0
+    band: Tuple[float, float] = (30.0, 1800.0)  # Hz
+    mild_nonlinear: float = 0.0
 
 
 @dataclass(frozen=True)

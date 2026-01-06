@@ -92,18 +92,18 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
     paths = PathsConfig(primary=primary, secondary=secondary)
 
     # --- secondary_id ---
-    sid_raw = _require(raw, "secondary_id")
-    extra_choices = sid_raw.get("extra_int_delay_choices", [-2, -1, 0, 1, 2])
+    sid_raw = raw.get("secondary_id", {}) or {}
+
     secondary_id = SecondaryIDConfig(
         enable=bool(sid_raw.get("enable", True)),
         id_seconds=float(sid_raw.get("id_seconds", 1.5)),
         Lhat=int(sid_raw.get("Lhat", 256)),
         mu_id=float(sid_raw.get("mu_id", 0.2)),
-        snr_db=float(sid_raw.get("snr_db", 25.0)),
-        band=tuple(map(float, sid_raw.get("band", [30.0, 1800.0]))),  # type: ignore
-        frac_delay_jitter=float(sid_raw.get("frac_delay_jitter", 0.25)),
-        extra_int_delay_choices=[int(v) for v in extra_choices],
-        mild_nonlinear=float(sid_raw.get("mild_nonlinear", 0.02)),
+        eps=float(sid_raw.get("eps", 1e-6)),
+        leak=float(sid_raw.get("leak", 0.0)),
+        snr_db=float(sid_raw.get("snr_db", 35.0)),
+        band=tuple(map(float, sid_raw.get("band", [30.0, 1800.0]))),
+        mild_nonlinear=float(sid_raw.get("mild_nonlinear", 0.0)),
     )
 
     # --- analysis ---

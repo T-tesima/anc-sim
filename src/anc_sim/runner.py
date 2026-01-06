@@ -16,7 +16,7 @@ from anc_sim.dsp.preprocess import resample_to, dc_cut, peak_normalize
 
 from anc_sim.paths.primary import make_primary_ir
 from anc_sim.paths.secondary import make_secondary_ir
-from anc_sim.identification.secondary_id import identify_secondary_path_multisine
+from anc_sim.identification.secondary_id import identify_secondary_path
 from anc_sim.adaptive.fxlms import fxlms_nlms_vector
 from anc_sim.analysis.plots import evaluate_and_plot
 
@@ -45,28 +45,24 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     S = make_secondary_ir(fs, cfg.paths.secondary)
 
     # ---- estimate secondary path ----
-    if cfg.secondary_id.enable:
-        S_hat = identify_secondary_path_multisine(
+    if not cfg.secondary_id.enable:
+        # 理想状態：推定二次経路 = 真の二次経路
+        S_hat = S.copy()
+    else:
+        # NLMS同定
+        S_hat = identify_secondary_path(
             true_s=S,
             fs=fs,
             Lhat=cfg.secondary_id.Lhat,
             id_seconds=cfg.secondary_id.id_seconds,
-            band=cfg.secondary_id.band,
-            df_hz=5.0,            # お好み（低域中心なら 2〜10Hz 程度が扱いやすい）
-            n_avg=4,              # 平均化回数（短時間で安定させたいなら増やす）
-            phase_mode="random",  # "schroeder" も可
-            amplitude_shape="pinkish",  # 低域強めにしたいならpinkish
-            drive_gain=0.8,
+            mu_id=cfg.secondary_id.mu_id,
+            eps=cfg.secondary_id.eps,
+            leak=cfg.secondary_id.leak,
             snr_db=cfg.secondary_id.snr_db,
+            band=cfg.secondary_id.band,
             mild_nonlinear=cfg.secondary_id.mild_nonlinear,
-            jitter_frac=cfg.secondary_id.frac_delay_jitter,
-            jitter_int_choices=cfg.secondary_id.extra_int_delay_choices,
-            seed=cfg.io.seed + 123,
+            seed=cfg.io.seed + 123,  # 再現性のため固定
         )
-
-    else:
-        # fallback: perfect model (or implement your simple mismatch model if desired)
-        S_hat = S.copy()
 
     # ---- FX-LMS ----
     fx = fxlms_nlms_vector(
