@@ -48,3 +48,25 @@ secondary_id:
 
 analysis:
   make_plots: true
+
+
+# RMTパラメータ
+
+geometry:
+  # 2D平面 [m]
+  secondary_source: [0.0, 0.0]
+  monitor1: [0.20, 0.10]
+  monitor2: [0.20, -0.10]
+  error: [0.40, 0.0]
+  primary_source: [-0.80, 0.0]   # 外乱源（一次音源）の仮想位置
+
+rmt:
+  enable: true
+  J: 128              # 観測フィルタ o1,o2 の長さ
+  beta: 1.0e-3        # ridge正則化（式(1)の β）
+  model_delay_ms: 0.7 # 観測フィルタ設計用モデリング遅延
+
+  calib:
+    seconds: 2.0
+    u_band: [30.0, 1800.0]
+    u_level: 0.8     # uの振幅（クリップ前）

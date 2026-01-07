@@ -86,3 +86,34 @@ class ExperimentConfig:
     paths: PathsConfig
     secondary_id: SecondaryIDConfig
     analysis: AnalysisConfig
+    geometry: GeometryConfig
+    rmt: RMTConfig
+
+@dataclass(frozen=True)
+class GeometryConfig:
+    secondary_source: Tuple[float, float]
+    monitor1: Tuple[float, float]
+    monitor2: Tuple[float, float]
+    error: Tuple[float, float]
+    primary_source: Tuple[float, float]
+
+@dataclass(frozen=True)
+class RMTConfig:
+    enable: bool = True
+    J: int = 128
+    beta: float = 1e-3
+    model_delay_ms: float = 0.7
+
+@dataclass(frozen=True)
+class RMTCalibConfig:
+    seconds: float = 2.0
+    u_band: Tuple[float, float] = (30.0, 1800.0)
+    u_level: float = 0.8
+
+@dataclass(frozen=True)
+class RMTConfig:
+    enable: bool = True
+    J: int = 128
+    beta: float = 1e-3
+    model_delay_ms: float = 0.7
+    calib: RMTCalibConfig = RMTCalibConfig()

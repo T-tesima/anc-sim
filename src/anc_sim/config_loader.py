@@ -7,9 +7,11 @@ from typing import Any, Dict, Tuple, List
 import yaml
 
 from anc_sim.config_schema import (
-    ExperimentConfig, RunConfig, IOConfig, FXLMSConfig,
+    ExperimentConfig,
+    RunConfig, IOConfig, FXLMSConfig,
     PrimaryPathConfig, SecondaryPathConfig, SecondaryRingConfig, PathsConfig,
-    SecondaryIDConfig, AnalysisConfig
+    SecondaryIDConfig, AnalysisConfig,
+    GeometryConfig, RMTConfig, RMTCalibConfig,
 )
 
 
@@ -64,6 +66,7 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # --- paths ---
     paths_raw = _require(raw, "paths")
+
     prim_raw = _require(paths_raw, "primary")
     reflections = prim_raw.get("reflections", [])
     reflections_t: List[Tuple[float, float]] = [tuple(map(float, r)) for r in reflections]
@@ -93,7 +96,6 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # --- secondary_id ---
     sid_raw = raw.get("secondary_id", {}) or {}
-
     secondary_id = SecondaryIDConfig(
         enable=bool(sid_raw.get("enable", True)),
         id_seconds=float(sid_raw.get("id_seconds", 1.5)),
@@ -102,14 +104,48 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         eps=float(sid_raw.get("eps", 1e-6)),
         leak=float(sid_raw.get("leak", 0.0)),
         snr_db=float(sid_raw.get("snr_db", 35.0)),
-        band=tuple(map(float, sid_raw.get("band", [30.0, 1800.0]))),
+        band=tuple(map(float, sid_raw.get("band", [30.0, 1800.0]))),  # type: ignore
         mild_nonlinear=float(sid_raw.get("mild_nonlinear", 0.0)),
+    )
+
+    # --- geometry (NEW) ---
+    geo_raw = _require(raw, "geometry")
+
+    def _pt(key: str) -> Tuple[float, float]:
+        v = _require(geo_raw, key)
+        if not (isinstance(v, (list, tuple)) and len(v) == 2):
+            raise ValueError(f"geometry.{key} must be a 2-element list/tuple, got: {v}")
+        return (float(v[0]), float(v[1]))
+
+    geometry = GeometryConfig(
+        secondary_source=_pt("secondary_source"),
+        monitor1=_pt("monitor1"),
+        monitor2=_pt("monitor2"),
+        error=_pt("error"),
+        primary_source=_pt("primary_source"),
+    )
+
+    # --- rmt (NEW) ---
+    rmt_raw = _require(raw, "rmt")
+    calib_raw = rmt_raw.get("calib", {}) or {}
+
+    rmt = RMTConfig(
+        enable=bool(rmt_raw.get("enable", True)),
+        J=int(rmt_raw.get("J", 128)),
+        beta=float(rmt_raw.get("beta", 1e-3)),
+        model_delay_ms=float(rmt_raw.get("model_delay_ms", 0.7)),
+        calib=RMTCalibConfig(
+            seconds=float(calib_raw.get("seconds", 2.0)),
+            u_band=tuple(map(float, calib_raw.get("u_band", [30.0, 1800.0]))),  # type: ignore
+            u_level=float(calib_raw.get("u_level", 0.8)),
+        ),
     )
 
     # --- analysis ---
     ana_raw = _require(raw, "analysis")
     analysis = AnalysisConfig(make_plots=bool(ana_raw.get("make_plots", True)))
 
+    # --- build ExperimentConfig (FIX) ---
     cfg = ExperimentConfig(
         run=run,
         io=io,
@@ -117,19 +153,26 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         paths=paths,
         secondary_id=secondary_id,
         analysis=analysis,
+        geometry=geometry,
+        rmt=rmt,
     )
 
-    # 最低限の妥当性チェック
+    # --- minimal validation ---
     if cfg.io.fs_target <= 0:
         raise ValueError("io.fs_target must be positive.")
     if cfg.fxlms.Lw <= 0:
         raise ValueError("fxlms.Lw must be positive.")
     if cfg.fxlms.mu0 <= 0:
         raise ValueError("fxlms.mu0 must be positive.")
+    if cfg.rmt.J <= 0:
+        raise ValueError("rmt.J must be positive.")
+    if cfg.rmt.beta < 0:
+        raise ValueError("rmt.beta must be >= 0.")
+    if cfg.rmt.calib.seconds <= 0:
+        raise ValueError("rmt.calib.seconds must be positive.")
 
     return cfg, base_dir
 
 
 def config_to_dict(cfg: ExperimentConfig) -> Dict[str, Any]:
-    # dataclass→dict（JSON保存用）
     return asdict(cfg)
