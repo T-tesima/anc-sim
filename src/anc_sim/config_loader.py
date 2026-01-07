@@ -51,6 +51,9 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         fs_target=int(io_raw.get("fs_target", 16000)),
         seed=int(io_raw.get("seed", 0)),
         save_error_wav=bool(io_raw.get("save_error_wav", True)),
+        source=str(io_raw.get("source", "wav")),
+        pink_band=tuple(map(float, io_raw.get("pink_band", [30.0, 1500.0]))),  # type: ignore
+        pink_level=float(io_raw.get("pink_level", 0.8)),
     )
 
     # --- fxlms ---
@@ -145,7 +148,10 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # --- analysis ---
     ana_raw = _require(raw, "analysis")
-    analysis = AnalysisConfig(make_plots=bool(ana_raw.get("make_plots", True)))
+    analysis = AnalysisConfig(
+        make_plots=bool(ana_raw.get("make_plots", True)),
+        rmt_calib_plots=bool(ana_raw.get("rmt_calib_plots", False)),
+    )
 
     # --- build ExperimentConfig (FIX) ---
     cfg = ExperimentConfig(

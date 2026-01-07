@@ -4,10 +4,13 @@ run:
 
 io:
   input_wav: "wind.wav"
+  source: pink        # "wav" or pink
   seconds: 60
   fs_target: 16000
   seed: 0
   save_error_wav: true
+  pink_band: [30, 1500]
+  pink_level: 0.8
 
 fxlms:
   Lw: 512
@@ -48,6 +51,8 @@ secondary_id:
 
 analysis:
   make_plots: true
+  rmt_calib_plots: false   # RMTキャリブレーション系の図を出す/出さない
+
 
 
 # RMTパラメータ
@@ -58,7 +63,7 @@ geometry:
   monitor1: [0.20, 0.10]
   monitor2: [0.20, -0.10]
   remote_point: [0.40, 0.0]   # 観測フィルタ O のターゲット
-  error_mic:    [0.42, 0.02]  # 実際の誤差マイク（少しずらす）
+  error_mic:    [0.40, 0.0]  # 実際の誤差マイク（少しずらす）
   primary_source: [-0.80, 0.0]   # 外乱源（一次音源）の仮想位置
 
 rmt:

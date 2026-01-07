@@ -76,6 +76,7 @@ class SecondaryIDConfig:
 @dataclass(frozen=True)
 class AnalysisConfig:
     make_plots: bool = True
+    rmt_calib_plots: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,6 @@ class ExperimentConfig:
     geometry: GeometryConfig
     rmt: RMTConfig
 
-@dataclass(frozen=True)
 @dataclass(frozen=True)
 class GeometryConfig:
     secondary_source: Tuple[float, float]
@@ -119,3 +119,16 @@ class RMTConfig:
     beta: float = 1e-3
     model_delay_ms: float = 0.7
     calib: RMTCalibConfig = RMTCalibConfig()
+
+@dataclass(frozen=True)
+class IOConfig:
+    input_wav: str
+    seconds: Optional[float] = None
+    fs_target: int = 16000
+    seed: int = 0
+    save_error_wav: bool = True
+
+    # 追加
+    source: str = "wav"                      # "wav" or "pink"
+    pink_band: Tuple[float, float] = (30.0, 1500.0)
+    pink_level: float = 0.8

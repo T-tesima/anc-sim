@@ -30,6 +30,9 @@ from anc_sim.rmt.calibration import build_rmt_calibration_signals
 from anc_sim.analysis.rmt_plots import plot_rmt_observation_filters
 from anc_sim.analysis.rmt_diagnostics import plot_rmt_de_reconstruction
 
+# 追加：バンド制限ピンク
+from anc_sim.dsp.noise import generate_band_limited_pink
+
 
 def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> np.ndarray:
     """
@@ -61,25 +64,54 @@ def _convolve_N(x: np.ndarray, h: np.ndarray, N: int) -> np.ndarray:
     return np.convolve(x, h, mode="full")[:N]
 
 
+def _build_input_signal(cfg: ExperimentConfig, config_path: Path) -> tuple[np.ndarray, int]:
+    """
+    cfg.io.source に応じて入力信号を作る。
+      - "wav": inputs/ から wav を読む
+      - "pink": バンド制限ピンクを生成
+    """
+    src = getattr(cfg.io, "source", "wav")
+    src = str(src).lower()
+
+    if src == "pink":
+        fs = int(cfg.io.fs_target)
+        seconds = float(cfg.io.seconds) if cfg.io.seconds is not None else 60.0
+        band = getattr(cfg.io, "pink_band", (30.0, 1500.0))
+        level = float(getattr(cfg.io, "pink_level", 0.8))
+
+        x = generate_band_limited_pink(
+            fs=fs,
+            seconds=seconds,
+            band=band,
+            seed=int(cfg.io.seed),
+            level=level,
+        )
+        # 生成後も同じ前処理（安全側）
+        x = dc_cut(x, fs)
+        x = peak_normalize(x)
+        return x, fs
+
+    # --- wav ---
+    inputs_dir = (config_path.parent / "inputs").resolve()
+    wav_path = (inputs_dir / cfg.io.input_wav).resolve()
+    x, fs = load_wav(str(wav_path))
+
+    if cfg.io.seconds is not None:
+        x = x[: int(cfg.io.seconds * fs)]
+
+    x, fs = resample_to(x, fs, cfg.io.fs_target)
+    x = dc_cut(x, fs)
+    x = peak_normalize(x)
+    return x, fs
+
+
 def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     # ---- results dir ----
     run_dir = make_run_dir(cfg.run.results_root, cfg.run.name, cfg.io.seed)
     save_config_files(run_dir, cfg, config_yaml_path=config_path)
 
-    # ---- load wav (resolve relative to config.yaml dir) ----
-    inputs_dir = (config_path.parent / "inputs").resolve()
-    wav_path = (inputs_dir / cfg.io.input_wav).resolve()
-    x, fs = load_wav(str(wav_path))
-
-    # ---- trim ----
-    if cfg.io.seconds is not None:
-        x = x[: int(cfg.io.seconds * fs)]
-
-    # ---- resample + dc cut + normalize ----
-    x, fs = resample_to(x, fs, cfg.io.fs_target)
-    x = dc_cut(x, fs)
-    x = peak_normalize(x)
-
+    # ---- input (wav/pink) ----
+    x, fs = _build_input_signal(cfg, config_path)
     N = len(x)
 
     # ---- RMT branch ----
@@ -212,7 +244,6 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
 
         # -------------------------
         # 7) Control: RMT-FXLMS targeting remote_point
-        #   ★ P_e/G_e は remote_point 用を渡す
         # -------------------------
         fx = fxlms_rmt_two_monitor_one_error(
             x_ref=x,
@@ -226,25 +257,26 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         )
 
         # -------------------------
-        # 8) Evaluate BOTH points:
-        #   - remote true (what we wanted)
-        #   - error_mic true (mismatch effect)
+        # 8) Evaluate BOTH points
         # -------------------------
-        d_remote = fx["d_e"]          # disturbance at remote point
-        e_true_remote = fx["e_true"] # true pressure at remote point after control
-        e_hat_remote = fx["e_hat"]   # estimated error used for adaptation
+        d_remote = fx["d_e"]
+        e_true_remote = fx["e_true"]
+        e_hat_remote = fx["e_hat"]
 
-        # compute true pressure at error_mic using same control drive y
         y = fx["y"]
         d_err = _convolve_N(x, P_err, N)
         y_to_err = _convolve_N(y, G_err, N)
         e_true_err = d_err + y_to_err
 
-        ev_remote = {}
         ev_err = {}
         if cfg.analysis.make_plots:
-            ev_remote = evaluate_and_plot(d_remote, e_true_remote, fs, title_prefix=f"RMT-ANC REMOTE [{cfg.run.name}]")
-            ev_err = evaluate_and_plot(d_err, e_true_err, fs, title_prefix=f"RMT-ANC ERROR_MIC [{cfg.run.name}]")
+            ev_err = evaluate_and_plot(
+                d_err,
+                e_true_err,
+                fs,
+                title_prefix=f"RMT-ANC TRUE ERROR_MIC [{cfg.run.name}]"
+            )
+
 
         # -------------------------
         # 9) Save arrays / wav / figures
@@ -252,37 +284,30 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         arrays = {
             "x": x,
 
-            # remote point signals (teacher/control target)
             "d_remote": d_remote,
             "e_true_remote": e_true_remote,
             "e_hat_remote": e_hat_remote,
 
-            # error mic true signal (mismatch evaluation)
             "d_error_mic": d_err,
             "e_true_error_mic": e_true_err,
 
-            # monitor signals (from controller internals)
             "d_m1": fx["d_m1"], "d_m2": fx["d_m2"],
             "p_m1": fx["p_m1"], "p_m2": fx["p_m2"],
             "dm1_hat": fx["dm1_hat"], "dm2_hat": fx["dm2_hat"],
             "d_remote_hat": fx["d_e_hat"],
             "d_remote_hat_aligned": fx["d_e_hat_aligned"],
 
-            # paths
             "P_remote": P_rem, "P_error_mic": P_err, "P_m1": P_m1, "P_m2": P_m2,
             "G_remote": G_rem, "G_error_mic": G_err, "G_m1": G_m1, "G_m2": G_m2,
             "Ghat_remote": Ghat_rem, "Ghat_m1": Ghat_m1, "Ghat_m2": Ghat_m2,
 
-            # observation filters
             "o1": o1, "o2": o2,
             "rmt_model_delay_samp": np.array([model_delay_samp], dtype=np.int64),
 
-            # controller
             "y": y, "w": fx["w"],
             "model_delay_samples": fx["model_delay_samples"],
         }
 
-        # calibration diagnostics
         arrays.update({
             "cal_u": cal["u_cal"],
             "cal_p_remote": cal["p_e"],
@@ -297,24 +322,20 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         save_arrays_npz(run_dir, arrays)
 
         if cfg.io.save_error_wav:
+            save_wav(run_dir, "input_x.wav", x, fs)
             save_wav(run_dir, "remote_true.wav", e_true_remote, fs)
             save_wav(run_dir, "remote_hat.wav", e_hat_remote, fs)
             save_wav(run_dir, "error_mic_true.wav", e_true_err, fs)
 
         if cfg.analysis.make_plots:
             save_all_figures(run_dir, prefix="rmt")
-
-        if cfg.analysis.make_plots:
             import matplotlib.pyplot as plt
             plt.show()
 
         out = {
             "run_dir": str(run_dir),
             "fs": fs,
-            "evaluation": {
-                "remote": ev_remote,
-                "error_mic": ev_err,
-            },
+            "evaluation": ev_err,
             "config": config_to_dict(cfg),
         }
         print(f"Saved results to: {run_dir}")
@@ -353,13 +374,23 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     y, e, d, w = fx["y"], fx["e"], fx["d"], fx["w"]
 
     ev = {}
-    if cfg.analysis.make_plots:
-        ev = evaluate_and_plot(d, e, fs, title_prefix=f"ANC (FXLMS) [{cfg.run.name}]")
+    if cfg.analysis.make_plots and cfg.analysis.rmt_calib_plots:
+        plot_rmt_observation_filters(o1, o2, fs, title=f"RMT O(f) [{cfg.run.name}]")
+        plot_rmt_de_reconstruction(
+            de_teacher=cal["d_e_hat_dist"],
+            dm1=cal["d_m1_hat_dist"],
+            dm2=cal["d_m2_hat_dist"],
+            o1=o1, o2=o2,
+            fs=fs,
+            title=f"RMT calibration d_e recon [{cfg.run.name}]",
+            show_seconds=1.0,
+        )
 
     arrays = {"x": x, "d": d, "e": e, "y": y, "P": P, "S": S, "S_hat": S_hat, "w": w}
     save_arrays_npz(run_dir, arrays)
 
     if cfg.io.save_error_wav:
+        save_wav(run_dir, "input_x.wav", x, fs)
         save_wav(run_dir, "error_at_mic.wav", e, fs)
 
     if cfg.analysis.make_plots:
