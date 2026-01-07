@@ -64,7 +64,7 @@ rmt:
   enable: true
   J: 128              # 観測フィルタ o1,o2 の長さ
   beta: 1.0e-3        # ridge正則化（式(1)の β）
-  model_delay_ms: 0.7 # 観測フィルタ設計用モデリング遅延
+  model_delay_ms: 0.0 # 観測フィルタ設計用モデリング遅延
 
   calib:
     seconds: 2.0

@@ -181,7 +181,8 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             Ghat_e=Ghat_e, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
             o1=o1, o2=o2,
             Lw=cfg.fxlms.Lw, mu0=cfg.fxlms.mu0, eps=cfg.fxlms.eps, leak=cfg.fxlms.leak,
-            clip_y=cfg.fxlms.clip_y, delta_max=cfg.fxlms.delta_max
+            clip_y=cfg.fxlms.clip_y, delta_max=cfg.fxlms.delta_max,
+            model_delay_samples=model_delay_samp,
         )
 
         # evaluate with TRUE remote mic pressure (e_true)
@@ -216,6 +217,8 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             "cal_d_m2_hat_dist": cal["d_m2_hat_dist"],
             "cal_N": np.array([cal["N"]], dtype=np.int64),
             "rmt_model_delay_samp": np.array([model_delay_samp], dtype=np.int64),
+            "model_delay_samples": fx["model_delay_samples"],
+            "d_e_hat_aligned": fx["d_e_hat_aligned"],
         }
         save_arrays_npz(run_dir, arrays)
 
