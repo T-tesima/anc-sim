@@ -36,21 +36,17 @@ def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> 
     「secondary.py の make_secondary_ir」を距離ベースにした簡易版。
     実機らしさ（impl_delay / 小さなring）だけ保持し、距離で遅延が変わるようにする。
     """
-    # base acoustic IR from distance
     s = make_air_path_ir(dist_m, fs, tail_ms=25, add_lp=True, reflections=None)
 
-    # add implementation delay
     impl = int(round(cfg.paths.secondary.impl_delay_ms * 1e-3 * fs))
     if impl > 0:
         s = np.concatenate([np.zeros(impl), s])[: cfg.paths.secondary.L]
 
-    # truncate/pad
     if len(s) < cfg.paths.secondary.L:
         s = np.pad(s, (0, cfg.paths.secondary.L - len(s)))
     else:
         s = s[: cfg.paths.secondary.L]
 
-    # tiny ring
     k0 = min(len(s) - 1, impl + cfg.paths.secondary.ring.offset_samples)
     if k0 + cfg.paths.secondary.ring.length < len(s):
         s[k0 : k0 + cfg.paths.secondary.ring.length] += (
@@ -58,6 +54,11 @@ def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> 
         )
 
     return 0.8 * s
+
+
+def _convolve_N(x: np.ndarray, h: np.ndarray, N: int) -> np.ndarray:
+    """length-N convolution (full then crop)"""
+    return np.convolve(x, h, mode="full")[:N]
 
 
 def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
@@ -79,17 +80,29 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     x = dc_cut(x, fs)
     x = peak_normalize(x)
 
+    N = len(x)
+
     # ---- RMT branch ----
     if cfg.rmt.enable:
         geo = cfg.geometry
         sec = geo.secondary_source
         m1 = geo.monitor1
         m2 = geo.monitor2
-        err = geo.error
+
+        # ★ 分離：remote_point（観測フィルタのターゲット）と error_mic（実マイク）
+        rem = geo.remote_point      # 推定点（Oのターゲット）
+        err = geo.error_mic         # 実誤差マイク
         pri = geo.primary_source
 
-        # primary: primary_source -> each mic
-        P_e = make_air_path_ir(
+        # -------------------------
+        # 1) Build primary paths
+        # -------------------------
+        P_rem = make_air_path_ir(
+            distance(pri, rem), fs,
+            tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
+            reflections=cfg.paths.primary.reflections
+        )
+        P_err = make_air_path_ir(
             distance(pri, err), fs,
             tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
             reflections=cfg.paths.primary.reflections
@@ -105,15 +118,21 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             reflections=cfg.paths.primary.reflections
         )
 
-        # true secondary: secondary_source -> each mic
-        G_e = _secondary_ir_at_distance(distance(sec, err), fs, cfg)
+        # -------------------------
+        # 2) Build true secondary paths
+        # -------------------------
+        G_rem = _secondary_ir_at_distance(distance(sec, rem), fs, cfg)
+        G_err = _secondary_ir_at_distance(distance(sec, err), fs, cfg)
         G_m1 = _secondary_ir_at_distance(distance(sec, m1), fs, cfg)
         G_m2 = _secondary_ir_at_distance(distance(sec, m2), fs, cfg)
 
-        # ---- estimate secondary paths (3本) ----
+        # -------------------------
+        # 3) Identify estimated secondary paths
+        #   （観測フィルタ用は remote を使う）
+        # -------------------------
         if cfg.secondary_id.enable:
-            Ghat_e = identify_secondary_path(
-                true_s=G_e, fs=fs,
+            Ghat_rem = identify_secondary_path(
+                true_s=G_rem, fs=fs,
                 Lhat=cfg.secondary_id.Lhat,
                 id_seconds=cfg.secondary_id.id_seconds,
                 mu_id=cfg.secondary_id.mu_id,
@@ -143,23 +162,29 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
                 seed=cfg.io.seed + 103,
             )
         else:
-            Ghat_e = G_e.copy()
+            Ghat_rem = G_rem.copy()
             Ghat_m1 = G_m1.copy()
             Ghat_m2 = G_m2.copy()
 
-        # ---- calibration (paper-like): build d_hat = p - Ghat*u ----
+        # -------------------------
+        # 4) Calibration for observation filters (paper-like)
+        #   d_hat = p - Ghat*u
+        #   ★ teacher は remote_point 用
+        # -------------------------
         cal = build_rmt_calibration_signals(
             x_ref=x, fs=fs,
-            P_e=P_e, P_m1=P_m1, P_m2=P_m2,
-            G_e=G_e, G_m1=G_m1, G_m2=G_m2,
-            Ghat_e=Ghat_e, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
+            P_e=P_rem, P_m1=P_m1, P_m2=P_m2,
+            G_e=G_rem, G_m1=G_m1, G_m2=G_m2,
+            Ghat_e=Ghat_rem, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
             calib_seconds=cfg.rmt.calib.seconds,
             u_band=cfg.rmt.calib.u_band,
             u_level=cfg.rmt.calib.u_level,
             seed=cfg.io.seed + 2000,
         )
 
-        # ---- observation filters (RMT): ridge regression ----
+        # -------------------------
+        # 5) Fit observation filters O1,O2
+        # -------------------------
         model_delay_samp = int(round(cfg.rmt.model_delay_ms * 1e-3 * fs))
         o1, o2 = fit_observation_filters_ridge(
             dm1=cal["d_m1_hat_dist"],
@@ -170,7 +195,9 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             model_delay_samples=model_delay_samp,
         )
 
-        # ---- plotting (create figures only; show at end) ----
+        # -------------------------
+        # 6) Diagnostics plots (no show yet)
+        # -------------------------
         if cfg.analysis.make_plots:
             plot_rmt_observation_filters(o1, o2, fs, title=f"RMT O(f) [{cfg.run.name}]")
             plot_rmt_de_reconstruction(
@@ -179,72 +206,117 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
                 dm2=cal["d_m2_hat_dist"],
                 o1=o1, o2=o2,
                 fs=fs,
-                title=f"RMT calibration d_e recon [{cfg.run.name}]",
+                title=f"RMT calibration d_e recon (remote) [{cfg.run.name}]",
                 show_seconds=1.0,
             )
 
-        # ---- CONTROL (RMT-FXLMS) ----
+        # -------------------------
+        # 7) Control: RMT-FXLMS targeting remote_point
+        #   ★ P_e/G_e は remote_point 用を渡す
+        # -------------------------
         fx = fxlms_rmt_two_monitor_one_error(
             x_ref=x,
-            P_e=P_e, P_m1=P_m1, P_m2=P_m2,
-            G_e=G_e, G_m1=G_m1, G_m2=G_m2,
-            Ghat_e=Ghat_e, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
+            P_e=P_rem, P_m1=P_m1, P_m2=P_m2,
+            G_e=G_rem, G_m1=G_m1, G_m2=G_m2,
+            Ghat_e=Ghat_rem, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
             o1=o1, o2=o2,
             Lw=cfg.fxlms.Lw, mu0=cfg.fxlms.mu0, eps=cfg.fxlms.eps, leak=cfg.fxlms.leak,
             clip_y=cfg.fxlms.clip_y, delta_max=cfg.fxlms.delta_max,
             model_delay_samples=model_delay_samp,
         )
 
-        # evaluate with TRUE remote mic pressure (e_true)
-        d_before = fx["d_e"]      # disturbance at remote point
-        e_after = fx["e_true"]    # true pressure at remote point with control
-        e_hat = fx["e_hat"]       # estimated error used for adaptation
+        # -------------------------
+        # 8) Evaluate BOTH points:
+        #   - remote true (what we wanted)
+        #   - error_mic true (mismatch effect)
+        # -------------------------
+        d_remote = fx["d_e"]          # disturbance at remote point
+        e_true_remote = fx["e_true"] # true pressure at remote point after control
+        e_hat_remote = fx["e_hat"]   # estimated error used for adaptation
 
-        ev = {}
+        # compute true pressure at error_mic using same control drive y
+        y = fx["y"]
+        d_err = _convolve_N(x, P_err, N)
+        y_to_err = _convolve_N(y, G_err, N)
+        e_true_err = d_err + y_to_err
+
+        ev_remote = {}
+        ev_err = {}
         if cfg.analysis.make_plots:
-            ev = evaluate_and_plot(d_before, e_after, fs, title_prefix=f"RMT-ANC [{cfg.run.name}]")
+            ev_remote = evaluate_and_plot(d_remote, e_true_remote, fs, title_prefix=f"RMT-ANC REMOTE [{cfg.run.name}]")
+            ev_err = evaluate_and_plot(d_err, e_true_err, fs, title_prefix=f"RMT-ANC ERROR_MIC [{cfg.run.name}]")
 
-        # ---- save arrays / wav / figures ----
+        # -------------------------
+        # 9) Save arrays / wav / figures
+        # -------------------------
         arrays = {
             "x": x,
-            "d_e": fx["d_e"], "e_true": fx["e_true"], "e_hat": fx["e_hat"],
+
+            # remote point signals (teacher/control target)
+            "d_remote": d_remote,
+            "e_true_remote": e_true_remote,
+            "e_hat_remote": e_hat_remote,
+
+            # error mic true signal (mismatch evaluation)
+            "d_error_mic": d_err,
+            "e_true_error_mic": e_true_err,
+
+            # monitor signals (from controller internals)
             "d_m1": fx["d_m1"], "d_m2": fx["d_m2"],
             "p_m1": fx["p_m1"], "p_m2": fx["p_m2"],
             "dm1_hat": fx["dm1_hat"], "dm2_hat": fx["dm2_hat"],
-            "d_e_hat": fx["d_e_hat"],
-            "P_e": P_e, "P_m1": P_m1, "P_m2": P_m2,
-            "G_e": G_e, "G_m1": G_m1, "G_m2": G_m2,
-            "Ghat_e": Ghat_e, "Ghat_m1": Ghat_m1, "Ghat_m2": Ghat_m2,
+            "d_remote_hat": fx["d_e_hat"],
+            "d_remote_hat_aligned": fx["d_e_hat_aligned"],
+
+            # paths
+            "P_remote": P_rem, "P_error_mic": P_err, "P_m1": P_m1, "P_m2": P_m2,
+            "G_remote": G_rem, "G_error_mic": G_err, "G_m1": G_m1, "G_m2": G_m2,
+            "Ghat_remote": Ghat_rem, "Ghat_m1": Ghat_m1, "Ghat_m2": Ghat_m2,
+
+            # observation filters
             "o1": o1, "o2": o2,
-            "y": fx["y"], "w": fx["w"],
-            # calibration diagnostics
+            "rmt_model_delay_samp": np.array([model_delay_samp], dtype=np.int64),
+
+            # controller
+            "y": y, "w": fx["w"],
+            "model_delay_samples": fx["model_delay_samples"],
+        }
+
+        # calibration diagnostics
+        arrays.update({
             "cal_u": cal["u_cal"],
-            "cal_p_e": cal["p_e"],
+            "cal_p_remote": cal["p_e"],
             "cal_p_m1": cal["p_m1"],
             "cal_p_m2": cal["p_m2"],
-            "cal_d_e_hat_dist": cal["d_e_hat_dist"],
+            "cal_d_remote_hat_dist": cal["d_e_hat_dist"],
             "cal_d_m1_hat_dist": cal["d_m1_hat_dist"],
             "cal_d_m2_hat_dist": cal["d_m2_hat_dist"],
             "cal_N": np.array([cal["N"]], dtype=np.int64),
-            "rmt_model_delay_samp": np.array([model_delay_samp], dtype=np.int64),
-            "model_delay_samples": fx["model_delay_samples"],
-            "d_e_hat_aligned": fx["d_e_hat_aligned"],
-        }
+        })
+
         save_arrays_npz(run_dir, arrays)
 
         if cfg.io.save_error_wav:
-            save_wav(run_dir, "error_at_mic_true.wav", e_after, fs)
-            save_wav(run_dir, "error_at_mic_hat.wav", e_hat, fs)
+            save_wav(run_dir, "remote_true.wav", e_true_remote, fs)
+            save_wav(run_dir, "remote_hat.wav", e_hat_remote, fs)
+            save_wav(run_dir, "error_mic_true.wav", e_true_err, fs)
 
         if cfg.analysis.make_plots:
             save_all_figures(run_dir, prefix="rmt")
 
-        # show at end (CLI)
         if cfg.analysis.make_plots:
             import matplotlib.pyplot as plt
             plt.show()
 
-        out = {"run_dir": str(run_dir), "fs": fs, "evaluation": ev, "config": config_to_dict(cfg)}
+        out = {
+            "run_dir": str(run_dir),
+            "fs": fs,
+            "evaluation": {
+                "remote": ev_remote,
+                "error_mic": ev_err,
+            },
+            "config": config_to_dict(cfg),
+        }
         print(f"Saved results to: {run_dir}")
         return out
 

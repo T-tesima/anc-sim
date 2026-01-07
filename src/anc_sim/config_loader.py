@@ -121,9 +121,11 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         secondary_source=_pt("secondary_source"),
         monitor1=_pt("monitor1"),
         monitor2=_pt("monitor2"),
-        error=_pt("error"),
+        remote_point=_pt("remote_point"),
+        error_mic=_pt("error_mic"),
         primary_source=_pt("primary_source"),
     )
+
 
     # --- rmt (NEW) ---
     rmt_raw = _require(raw, "rmt")

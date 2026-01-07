@@ -57,7 +57,8 @@ geometry:
   secondary_source: [0.0, 0.0]
   monitor1: [0.20, 0.10]
   monitor2: [0.20, -0.10]
-  error: [0.40, 0.0]
+  remote_point: [0.40, 0.0]   # 観測フィルタ O のターゲット
+  error_mic:    [0.42, 0.02]  # 実際の誤差マイク（少しずらす）
   primary_source: [-0.80, 0.0]   # 外乱源（一次音源）の仮想位置
 
 rmt:

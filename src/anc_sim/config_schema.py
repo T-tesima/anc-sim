@@ -90,11 +90,13 @@ class ExperimentConfig:
     rmt: RMTConfig
 
 @dataclass(frozen=True)
+@dataclass(frozen=True)
 class GeometryConfig:
     secondary_source: Tuple[float, float]
     monitor1: Tuple[float, float]
     monitor2: Tuple[float, float]
-    error: Tuple[float, float]
+    remote_point: Tuple[float, float]   # 追加（O を作るターゲット）
+    error_mic: Tuple[float, float]      # 追加（実際の誤差マイク）
     primary_source: Tuple[float, float]
 
 @dataclass(frozen=True)
