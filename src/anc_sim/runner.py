@@ -28,6 +28,7 @@ from anc_sim.rmt.observation import fit_observation_filters_ridge
 from anc_sim.adaptive.fxlms_rmt import fxlms_rmt_two_monitor_one_error
 from anc_sim.rmt.calibration import build_rmt_calibration_signals
 from anc_sim.analysis.rmt_plots import plot_rmt_observation_filters
+from anc_sim.analysis.rmt_diagnostics import plot_rmt_de_reconstruction
 
 
 def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> np.ndarray:
@@ -172,6 +173,15 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         # ---- plotting (create figures only; show at end) ----
         if cfg.analysis.make_plots:
             plot_rmt_observation_filters(o1, o2, fs, title=f"RMT O(f) [{cfg.run.name}]")
+            plot_rmt_de_reconstruction(
+                de_teacher=cal["d_e_hat_dist"],
+                dm1=cal["d_m1_hat_dist"],
+                dm2=cal["d_m2_hat_dist"],
+                o1=o1, o2=o2,
+                fs=fs,
+                title=f"RMT calibration d_e recon [{cfg.run.name}]",
+                show_seconds=1.0,
+            )
 
         # ---- CONTROL (RMT-FXLMS) ----
         fx = fxlms_rmt_two_monitor_one_error(
