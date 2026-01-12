@@ -39,7 +39,7 @@ def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> 
     「secondary.py の make_secondary_ir」を距離ベースにした簡易版。
     実機らしさ（impl_delay / 小さなring）だけ保持し、距離で遅延が変わるようにする。
     """
-    s = make_air_path_ir(dist_m, fs, tail_ms=25, add_lp=True, reflections=None)
+    s = make_air_path_ir(dist_m, fs, tail_ms=25, add_lp=True, reflections=None, reflections=reflections,)
 
     impl = int(round(cfg.paths.secondary.impl_delay_ms * 1e-3 * fs))
     if impl > 0:

@@ -40,7 +40,7 @@ class SecondaryRingConfig:
     offset_samples: int = 20
     length: int = 10
     gain: float = 0.05
-
+    reflections: List[Tuple[float, float]] = None
 
 @dataclass(frozen=True)
 class SecondaryPathConfig:

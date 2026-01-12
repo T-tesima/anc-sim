@@ -4,12 +4,12 @@ run:
 
 io:
   input_wav: "wind.wav"
-  source: pink        # "wav" or pink
+  source: pink       # "wav" or pink
   seconds: 60
   fs_target: 16000
   seed: 0
   save_error_wav: true
-  pink_band: [30, 1500]
+  pink_band: [30, 3000]
   pink_level: 0.8
 
 fxlms:
@@ -37,6 +37,11 @@ paths:
       offset_samples: 20
       length: 10
       gain: 0.05
+
+    reflections:
+      - [0.25, 0.18]
+      - [0.60, 0.10]
+      - [1.20, 0.06]
 
 secondary_id:
   enable: true           # true: NLMS同定, false: 理想

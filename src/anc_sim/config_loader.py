@@ -93,6 +93,7 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         L=int(sec_raw.get("L", 256)),
         lp_ms=float(sec_raw.get("lp_ms", 0.15)),
         ring=ring,
+        reflections=sec_refl_t,
     )
 
     paths = PathsConfig(primary=primary, secondary=secondary)
