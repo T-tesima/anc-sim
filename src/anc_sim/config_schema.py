@@ -1,5 +1,5 @@
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, List, Tuple
 
 
@@ -49,6 +49,7 @@ class SecondaryPathConfig:
     L: int = 256
     lp_ms: float = 0.15
     ring: SecondaryRingConfig = SecondaryRingConfig()
+    reflections: List[Tuple[float, float]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

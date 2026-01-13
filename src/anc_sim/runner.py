@@ -36,20 +36,33 @@ from anc_sim.dsp.noise import generate_band_limited_pink
 
 def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> np.ndarray:
     """
-    「secondary.py の make_secondary_ir」を距離ベースにした簡易版。
-    実機らしさ（impl_delay / 小さなring）だけ保持し、距離で遅延が変わるようにする。
+    距離ベース二次経路 + impl_delay + ring
+    ★ cfg.paths.secondary.reflections を使って early reflections を追加
     """
-    s = make_air_path_ir(dist_m, fs, tail_ms=25, add_lp=True, reflections=None, reflections=reflections,)
+    # ★ここがポイント：ローカルで定義する
+    sec_reflections = cfg.paths.secondary.reflections or []
 
+    # base acoustic IR from distance (+ early reflections)
+    s = make_air_path_ir(
+        dist_m,
+        fs,
+        tail_ms=25,
+        add_lp=True,
+        reflections=sec_reflections,   # ★ここ
+    )
+
+    # add implementation delay
     impl = int(round(cfg.paths.secondary.impl_delay_ms * 1e-3 * fs))
     if impl > 0:
         s = np.concatenate([np.zeros(impl), s])[: cfg.paths.secondary.L]
 
+    # truncate/pad to L
     if len(s) < cfg.paths.secondary.L:
         s = np.pad(s, (0, cfg.paths.secondary.L - len(s)))
     else:
         s = s[: cfg.paths.secondary.L]
 
+    # tiny ring
     k0 = min(len(s) - 1, impl + cfg.paths.secondary.ring.offset_samples)
     if k0 + cfg.paths.secondary.ring.length < len(s):
         s[k0 : k0 + cfg.paths.secondary.ring.length] += (

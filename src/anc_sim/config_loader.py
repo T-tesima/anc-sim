@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Tuple, List
+from typing import Any, Dict, Tuple, List, Iterable
 
 import yaml
 
@@ -19,6 +19,41 @@ def _require(d: Dict[str, Any], key: str) -> Any:
     if key not in d:
         raise KeyError(f"Missing required config key: {key}")
     return d[key]
+
+
+def _as_float_pair(name: str, v: Any) -> Tuple[float, float]:
+    if not (isinstance(v, (list, tuple)) and len(v) == 2):
+        raise ValueError(f"{name} must be a 2-element list/tuple, got: {v}")
+    return (float(v[0]), float(v[1]))
+
+
+def _as_reflections(name: str, v: Any) -> List[Tuple[float, float]]:
+    """
+    reflections: [[extra_dist_m, gain], ...]
+    - v が None / [] / タプル混在でも受ける
+    """
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise ValueError(f"{name} must be a list like [[extra_dist, gain], ...], got: {type(v)}")
+    out: List[Tuple[float, float]] = []
+    for i, r in enumerate(v):
+        if not (isinstance(r, (list, tuple)) and len(r) == 2):
+            raise ValueError(f"{name}[{i}] must be [extra_dist, gain], got: {r}")
+        out.append((float(r[0]), float(r[1])))
+    return out
+
+
+def _as_band(name: str, v: Any, default: Tuple[float, float]) -> Tuple[float, float]:
+    """
+    band: [f_lo, f_hi]
+    """
+    if v is None:
+        return (float(default[0]), float(default[1]))
+    if not (isinstance(v, (list, tuple)) and len(v) == 2):
+        raise ValueError(f"{name} must be a 2-element list/tuple, got: {v}")
+    f_lo, f_hi = float(v[0]), float(v[1])
+    return (f_lo, f_hi)
 
 
 def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, Path]:
@@ -38,6 +73,8 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # --- run ---
     run_raw = _require(raw, "run")
+    if not isinstance(run_raw, dict):
+        raise ValueError("run must be a mapping (dict).")
     run = RunConfig(
         name=_require(run_raw, "name"),
         results_root=run_raw.get("results_root", "results"),
@@ -45,6 +82,9 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # --- io ---
     io_raw = _require(raw, "io")
+    if not isinstance(io_raw, dict):
+        raise ValueError("io must be a mapping (dict).")
+
     io = IOConfig(
         input_wav=_require(io_raw, "input_wav"),
         seconds=io_raw.get("seconds", None),
@@ -52,12 +92,15 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         seed=int(io_raw.get("seed", 0)),
         save_error_wav=bool(io_raw.get("save_error_wav", True)),
         source=str(io_raw.get("source", "wav")),
-        pink_band=tuple(map(float, io_raw.get("pink_band", [30.0, 1500.0]))),  # type: ignore
+        pink_band=_as_band("io.pink_band", io_raw.get("pink_band", None), default=(30.0, 1500.0)),
         pink_level=float(io_raw.get("pink_level", 0.8)),
     )
 
     # --- fxlms ---
     fxlms_raw = _require(raw, "fxlms")
+    if not isinstance(fxlms_raw, dict):
+        raise ValueError("fxlms must be a mapping (dict).")
+
     fxlms = FXLMSConfig(
         Lw=int(fxlms_raw.get("Lw", 512)),
         mu0=float(fxlms_raw.get("mu0", 0.01)),
@@ -69,37 +112,54 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # --- paths ---
     paths_raw = _require(raw, "paths")
+    if not isinstance(paths_raw, dict):
+        raise ValueError("paths must be a mapping (dict).")
 
+    # primary
     prim_raw = _require(paths_raw, "primary")
-    reflections = prim_raw.get("reflections", [])
-    reflections_t: List[Tuple[float, float]] = [tuple(map(float, r)) for r in reflections]
+    if not isinstance(prim_raw, dict):
+        raise ValueError("paths.primary must be a mapping (dict).")
+    primary_reflections = _as_reflections("paths.primary.reflections", prim_raw.get("reflections", None))
 
     primary = PrimaryPathConfig(
         distance_m=float(prim_raw.get("distance_m", 0.80)),
         tail_ms=float(prim_raw.get("tail_ms", 32.0)),
-        reflections=reflections_t,
+        reflections=primary_reflections,
     )
 
+    # secondary
     sec_raw = _require(paths_raw, "secondary")
-    ring_raw = sec_raw.get("ring", {})
+    if not isinstance(sec_raw, dict):
+        raise ValueError("paths.secondary must be a mapping (dict).")
+
+    ring_raw = sec_raw.get("ring", {}) or {}
+    if not isinstance(ring_raw, dict):
+        raise ValueError("paths.secondary.ring must be a mapping (dict).")
+
     ring = SecondaryRingConfig(
         offset_samples=int(ring_raw.get("offset_samples", 20)),
         length=int(ring_raw.get("length", 10)),
         gain=float(ring_raw.get("gain", 0.05)),
     )
+
+    secondary_reflections = _as_reflections("paths.secondary.reflections", sec_raw.get("reflections", None))
+
     secondary = SecondaryPathConfig(
         d_SE=float(sec_raw.get("d_SE", 0.10)),
         impl_delay_ms=float(sec_raw.get("impl_delay_ms", 1.5)),
         L=int(sec_raw.get("L", 256)),
         lp_ms=float(sec_raw.get("lp_ms", 0.15)),
         ring=ring,
-        reflections=sec_refl_t,
+        reflections=secondary_reflections,
     )
 
     paths = PathsConfig(primary=primary, secondary=secondary)
 
     # --- secondary_id ---
     sid_raw = raw.get("secondary_id", {}) or {}
+    if not isinstance(sid_raw, dict):
+        raise ValueError("secondary_id must be a mapping (dict).")
+
     secondary_id = SecondaryIDConfig(
         enable=bool(sid_raw.get("enable", True)),
         id_seconds=float(sid_raw.get("id_seconds", 1.5)),
@@ -108,32 +168,36 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         eps=float(sid_raw.get("eps", 1e-6)),
         leak=float(sid_raw.get("leak", 0.0)),
         snr_db=float(sid_raw.get("snr_db", 35.0)),
-        band=tuple(map(float, sid_raw.get("band", [30.0, 1800.0]))),  # type: ignore
+        band=_as_band("secondary_id.band", sid_raw.get("band", None), default=(30.0, 1800.0)),
         mild_nonlinear=float(sid_raw.get("mild_nonlinear", 0.0)),
+        # (2)で追加する予定の項目があるなら、ここで読む（無いなら dataclass に合わせて削除）
+        # inject_model_error=bool(sid_raw.get("inject_model_error", False)),
+        # int_delay_choices=list(map(int, sid_raw.get("int_delay_choices", [-1, 0, 1]))),
+        # frac_delay_jitter=float(sid_raw.get("frac_delay_jitter", 0.0)),
+        # gain_jitter=float(sid_raw.get("gain_jitter", 0.0)),
     )
 
-    # --- geometry (NEW) ---
+    # --- geometry ---
     geo_raw = _require(raw, "geometry")
-
-    def _pt(key: str) -> Tuple[float, float]:
-        v = _require(geo_raw, key)
-        if not (isinstance(v, (list, tuple)) and len(v) == 2):
-            raise ValueError(f"geometry.{key} must be a 2-element list/tuple, got: {v}")
-        return (float(v[0]), float(v[1]))
+    if not isinstance(geo_raw, dict):
+        raise ValueError("geometry must be a mapping (dict).")
 
     geometry = GeometryConfig(
-        secondary_source=_pt("secondary_source"),
-        monitor1=_pt("monitor1"),
-        monitor2=_pt("monitor2"),
-        remote_point=_pt("remote_point"),
-        error_mic=_pt("error_mic"),
-        primary_source=_pt("primary_source"),
+        secondary_source=_as_float_pair("geometry.secondary_source", _require(geo_raw, "secondary_source")),
+        monitor1=_as_float_pair("geometry.monitor1", _require(geo_raw, "monitor1")),
+        monitor2=_as_float_pair("geometry.monitor2", _require(geo_raw, "monitor2")),
+        remote_point=_as_float_pair("geometry.remote_point", _require(geo_raw, "remote_point")),
+        error_mic=_as_float_pair("geometry.error_mic", _require(geo_raw, "error_mic")),
+        primary_source=_as_float_pair("geometry.primary_source", _require(geo_raw, "primary_source")),
     )
 
-
-    # --- rmt (NEW) ---
+    # --- rmt ---
     rmt_raw = _require(raw, "rmt")
+    if not isinstance(rmt_raw, dict):
+        raise ValueError("rmt must be a mapping (dict).")
     calib_raw = rmt_raw.get("calib", {}) or {}
+    if not isinstance(calib_raw, dict):
+        raise ValueError("rmt.calib must be a mapping (dict).")
 
     rmt = RMTConfig(
         enable=bool(rmt_raw.get("enable", True)),
@@ -142,19 +206,21 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         model_delay_ms=float(rmt_raw.get("model_delay_ms", 0.7)),
         calib=RMTCalibConfig(
             seconds=float(calib_raw.get("seconds", 2.0)),
-            u_band=tuple(map(float, calib_raw.get("u_band", [30.0, 1800.0]))),  # type: ignore
+            u_band=_as_band("rmt.calib.u_band", calib_raw.get("u_band", None), default=(30.0, 1800.0)),
             u_level=float(calib_raw.get("u_level", 0.8)),
         ),
     )
 
     # --- analysis ---
     ana_raw = _require(raw, "analysis")
+    if not isinstance(ana_raw, dict):
+        raise ValueError("analysis must be a mapping (dict).")
+
     analysis = AnalysisConfig(
         make_plots=bool(ana_raw.get("make_plots", True)),
         rmt_calib_plots=bool(ana_raw.get("rmt_calib_plots", False)),
     )
 
-    # --- build ExperimentConfig (FIX) ---
     cfg = ExperimentConfig(
         run=run,
         io=io,
@@ -179,6 +245,18 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         raise ValueError("rmt.beta must be >= 0.")
     if cfg.rmt.calib.seconds <= 0:
         raise ValueError("rmt.calib.seconds must be positive.")
+
+    # band sanity
+    if cfg.io.source.lower() == "pink":
+        lo, hi = cfg.io.pink_band
+        if not (0 < lo < hi):
+            raise ValueError("io.pink_band must satisfy 0 < f_lo < f_hi")
+    lo, hi = cfg.secondary_id.band
+    if not (0 < lo < hi):
+        raise ValueError("secondary_id.band must satisfy 0 < f_lo < f_hi")
+    lo, hi = cfg.rmt.calib.u_band
+    if not (0 < lo < hi):
+        raise ValueError("rmt.calib.u_band must satisfy 0 < f_lo < f_hi")
 
     return cfg, base_dir
 
