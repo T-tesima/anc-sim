@@ -1,7 +1,12 @@
 from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import Optional, List, Tuple
 
+
+# -----------------
+# Run / IO
+# -----------------
 
 @dataclass(frozen=True)
 class RunConfig:
@@ -10,13 +15,34 @@ class RunConfig:
 
 
 @dataclass(frozen=True)
+class ReferenceConfig:
+    """(3) Non-ideal reference signal settings."""
+    enable: bool = False
+    snr_db: float = 25.0
+    extra_delay_ms: float = 0.0
+    band: Tuple[float, float] = (30.0, 3000.0)
+
+
+@dataclass(frozen=True)
 class IOConfig:
     input_wav: str
-    seconds: Optional[int] = None
+    seconds: Optional[float] = None
     fs_target: int = 16000
     seed: int = 0
     save_error_wav: bool = True
 
+    # Input source selection
+    source: str = "wav"  # "wav" or "pink"
+    pink_band: Tuple[float, float] = (30.0, 1500.0)
+    pink_level: float = 0.8
+
+    # (3) reference signal
+    reference: ReferenceConfig = field(default_factory=ReferenceConfig)
+
+
+# -----------------
+# Adaptive control
+# -----------------
 
 @dataclass(frozen=True)
 class FXLMSConfig:
@@ -28,11 +54,15 @@ class FXLMSConfig:
     delta_max: float = 0.05
 
 
+# -----------------
+# Paths
+# -----------------
+
 @dataclass(frozen=True)
 class PrimaryPathConfig:
     distance_m: float = 0.80
     tail_ms: float = 32.0
-    reflections: List[Tuple[float, float]] = None  # [(extra_dist, gain), ...]
+    reflections: List[Tuple[float, float]] = field(default_factory=list)  # [(extra_dist, gain), ...]
 
 
 @dataclass(frozen=True)
@@ -40,7 +70,7 @@ class SecondaryRingConfig:
     offset_samples: int = 20
     length: int = 10
     gain: float = 0.05
-    reflections: List[Tuple[float, float]] = None
+
 
 @dataclass(frozen=True)
 class SecondaryPathConfig:
@@ -48,7 +78,9 @@ class SecondaryPathConfig:
     impl_delay_ms: float = 1.5
     L: int = 256
     lp_ms: float = 0.15
-    ring: SecondaryRingConfig = SecondaryRingConfig()
+    ring: SecondaryRingConfig = field(default_factory=SecondaryRingConfig)
+
+    # optional early reflections for secondary path: [(extra_dist_m, gain), ...]
     reflections: List[Tuple[float, float]] = field(default_factory=list)
 
 
@@ -57,6 +89,10 @@ class PathsConfig:
     primary: PrimaryPathConfig
     secondary: SecondaryPathConfig
 
+
+# -----------------
+# Secondary path identification
+# -----------------
 
 @dataclass(frozen=True)
 class SecondaryIDConfig:
@@ -74,11 +110,52 @@ class SecondaryIDConfig:
     mild_nonlinear: float = 0.0
 
 
+# -----------------
+# Analysis
+# -----------------
+
 @dataclass(frozen=True)
 class AnalysisConfig:
     make_plots: bool = True
     rmt_calib_plots: bool = False
 
+
+# -----------------
+# Geometry / RMT
+# -----------------
+
+@dataclass(frozen=True)
+class GeometryConfig:
+    secondary_source: Tuple[float, float]
+    monitor1: Tuple[float, float]
+    monitor2: Tuple[float, float]
+    remote_point: Tuple[float, float]   # O を作るターゲット
+    error_mic: Tuple[float, float]      # 実際の誤差マイク
+    primary_source: Tuple[float, float]
+
+    # (3) reference mic location (optional)
+    reference_mic: Optional[Tuple[float, float]] = None
+
+
+@dataclass(frozen=True)
+class RMTCalibConfig:
+    seconds: float = 2.0
+    u_band: Tuple[float, float] = (30.0, 1800.0)
+    u_level: float = 0.8
+
+
+@dataclass(frozen=True)
+class RMTConfig:
+    enable: bool = True
+    J: int = 128
+    beta: float = 1e-3
+    model_delay_ms: float = 0.7
+    calib: RMTCalibConfig = field(default_factory=RMTCalibConfig)
+
+
+# -----------------
+# Experiment
+# -----------------
 
 @dataclass(frozen=True)
 class ExperimentConfig:
@@ -90,46 +167,3 @@ class ExperimentConfig:
     analysis: AnalysisConfig
     geometry: GeometryConfig
     rmt: RMTConfig
-
-@dataclass(frozen=True)
-class GeometryConfig:
-    secondary_source: Tuple[float, float]
-    monitor1: Tuple[float, float]
-    monitor2: Tuple[float, float]
-    remote_point: Tuple[float, float]   # 追加（O を作るターゲット）
-    error_mic: Tuple[float, float]      # 追加（実際の誤差マイク）
-    primary_source: Tuple[float, float]
-
-@dataclass(frozen=True)
-class RMTConfig:
-    enable: bool = True
-    J: int = 128
-    beta: float = 1e-3
-    model_delay_ms: float = 0.7
-
-@dataclass(frozen=True)
-class RMTCalibConfig:
-    seconds: float = 2.0
-    u_band: Tuple[float, float] = (30.0, 1800.0)
-    u_level: float = 0.8
-
-@dataclass(frozen=True)
-class RMTConfig:
-    enable: bool = True
-    J: int = 128
-    beta: float = 1e-3
-    model_delay_ms: float = 0.7
-    calib: RMTCalibConfig = RMTCalibConfig()
-
-@dataclass(frozen=True)
-class IOConfig:
-    input_wav: str
-    seconds: Optional[float] = None
-    fs_target: int = 16000
-    seed: int = 0
-    save_error_wav: bool = True
-
-    # 追加
-    source: str = "wav"                      # "wav" or "pink"
-    pink_band: Tuple[float, float] = (30.0, 1500.0)
-    pink_level: float = 0.8

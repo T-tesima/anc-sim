@@ -3,8 +3,11 @@ import numpy as np
 
 
 def fxlms_rmt_two_monitor_one_error(
+    # ★NEW: disturbance/source drive (physical cause of primary-path disturbance)
+    x_drive: np.ndarray,
+    # reference signal used by the controller (may be non-ideal)
     x_ref: np.ndarray,
-    # primary disturbances to each mic
+    # primary disturbances to each mic (from source -> mic)
     P_e: np.ndarray, P_m1: np.ndarray, P_m2: np.ndarray,
     # true secondary paths (control -> each mic)
     G_e: np.ndarray, G_m1: np.ndarray, G_m2: np.ndarray,
@@ -15,38 +18,45 @@ def fxlms_rmt_two_monitor_one_error(
     # controller
     Lw: int, mu0: float, eps: float, leak: float,
     clip_y: float = 1.0, delta_max: float = 0.05,
-    # ★NEW: observation modeling delay (samples)
+    # observation modeling delay (samples)
     model_delay_samples: int = 0,
 ) -> dict:
     """
     RMT-based FXLMS (2 monitor mics -> 1 remote error point).
 
-    Signals:
-      d_*      : true disturbance at each mic (primary-path response)
+    Signal definitions (consistent):
+      x_drive  : physical disturbance/source drive that generates primary-path disturbances
+      x_ref    : reference sensor signal used for adaptation (can be noisy/delayed/band-limited)
+
+      d_*      : true disturbance at each mic = P_* * x_drive
       p_*      : true pressure at each mic = d_* + (G_* * y)
       dm*_hat  : estimated disturbance at monitors = p_m* - (Ghat_m* * y)
       d_e_hat  : estimated remote disturbance from monitor disturbance estimates via O filters
       e_hat    : estimated remote error = d_e_hat + (Ghat_e * y)  (used for adaptation)
       e_true   : true remote error = d_e + (G_e * y)              (evaluation)
 
-    Important:
-      - model_delay_samples is used when fitting O (observation filters) to enforce causality-ish behavior.
-      - If O was fitted with a delay, the estimated remote disturbance/error is effectively delayed.
-      - To keep the FXLMS gradient time-aligned, we delay filtered-x by the same amount D.
+    Delay alignment:
+      If O was fitted with model_delay_samples = D, then d_e_hat_raw[n] corresponds to older
+      monitor disturbances; to align the gradient, we feed x_f[n-D] into the adaptation buffer.
     """
+    x_drive = np.asarray(x_drive, dtype=np.float64)
     x_ref = np.asarray(x_ref, dtype=np.float64)
-    N = len(x_ref)
+
+    # Use common length
+    N = int(min(len(x_drive), len(x_ref)))
+    x_drive = x_drive[:N]
+    x_ref = x_ref[:N]
     D = int(model_delay_samples)
 
     # -------------------------
-    # true disturbances (primary)
+    # true disturbances (primary) MUST come from x_drive
     # -------------------------
-    d_e = np.convolve(x_ref, P_e, mode="full")[:N]
-    d_m1 = np.convolve(x_ref, P_m1, mode="full")[:N]
-    d_m2 = np.convolve(x_ref, P_m2, mode="full")[:N]
+    d_e = np.convolve(x_drive, P_e, mode="full")[:N]
+    d_m1 = np.convolve(x_drive, P_m1, mode="full")[:N]
+    d_m2 = np.convolve(x_drive, P_m2, mode="full")[:N]
 
     # -------------------------
-    # filtered-x (use estimated secondary to error)
+    # filtered-x (use estimated secondary to error) from x_ref
     # -------------------------
     x_f = np.convolve(x_ref, Ghat_e, mode="full")[:N]
 
@@ -76,23 +86,20 @@ def fxlms_rmt_two_monitor_one_error(
     dm2_buf = np.zeros(J, dtype=np.float64)
 
     d_e_hat_raw = np.zeros(N, dtype=np.float64)     # raw from O (as computed online)
-    e_hat = np.zeros(N, dtype=np.float64)           # used for adaptation
-    e_true = np.zeros(N, dtype=np.float64)
+    d_e_hat_aligned = np.zeros(N, dtype=np.float64) # diagnostic: shifted earlier by D
 
-    # for convenience/diagnostics: delay-compensated view (shift raw earlier by D)
-    d_e_hat_aligned = np.zeros(N, dtype=np.float64)
+    e_hat = np.zeros(N, dtype=np.float64)           # used for adaptation
+    e_true = np.zeros(N, dtype=np.float64)          # evaluation
 
     for n in range(N):
         # ---------------------------------
-        # controller input buffers (current)
+        # controller input buffers
         # ---------------------------------
         x_buf[1:] = x_buf[:-1]
         x_buf[0] = x_ref[n]
 
         # ---------------------------------
-        # ★ filtered-x buffer with delay alignment
-        # If observation modeling uses delay D, then the "error signal" corresponds to older reference.
-        # We therefore feed x_f[n-D] into xf_buf so that e_hat[n] and xf_buf are time-consistent.
+        # filtered-x buffer with delay alignment
         # ---------------------------------
         xf_in = x_f[n - D] if (n - D) >= 0 else 0.0
         xf_buf[1:] = xf_buf[:-1]
@@ -145,7 +152,7 @@ def fxlms_rmt_two_monitor_one_error(
 
         d_e_hat_raw[n] = float(np.dot(o1, dm1_buf) + np.dot(o2, dm2_buf))
 
-        # "aligned" view: shift raw earlier by D (diagnostic only)
+        # diagnostic aligned view
         if D > 0 and (n - D) >= 0:
             d_e_hat_aligned[n - D] = d_e_hat_raw[n]
         elif D == 0:
@@ -160,7 +167,7 @@ def fxlms_rmt_two_monitor_one_error(
         e_hat[n] = d_e_hat_raw[n] + ye_hat
 
         # ---------------------------------
-        # FXLMS update with e_hat (time-aligned via xf_buf)
+        # FXLMS update with e_hat
         # ---------------------------------
         power_xf = float(np.dot(xf_buf, xf_buf))
         if power_xf < 1e-8:
@@ -187,8 +194,8 @@ def fxlms_rmt_two_monitor_one_error(
         "d_m2": d_m2,
         "dm1_hat": dm1_hat,
         "dm2_hat": dm2_hat,
-        "d_e_hat": d_e_hat_raw,               # what was used in e_hat
-        "d_e_hat_aligned": d_e_hat_aligned,   # diagnostic: shifted earlier by D
+        "d_e_hat": d_e_hat_raw,
+        "d_e_hat_aligned": d_e_hat_aligned,
         "model_delay_samples": np.array([D], dtype=np.int64),
         "w": w,
     }

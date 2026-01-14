@@ -1,81 +1,131 @@
 from __future__ import annotations
-import numpy as np
-from scipy.signal import butter, filtfilt
 
-def _band_limited_noise(N: int, fs: int, band: tuple[float, float], seed: int | None = None) -> np.ndarray:
+from typing import Dict, Tuple
+import numpy as np
+from scipy.signal import butter, sosfilt
+
+
+def _bandpass_causal(x: np.ndarray, fs: int, band: Tuple[float, float], order: int = 4) -> np.ndarray:
+    """Causal bandpass (no filtfilt)."""
+    f_lo, f_hi = float(band[0]), float(band[1])
+    nyq = fs / 2.0
+    f_lo = max(1.0, f_lo)
+    f_hi = min(f_hi, nyq * 0.98)
+    if f_hi <= f_lo:
+        raise ValueError(f"Invalid band: {band} for fs={fs}")
+    sos = butter(order, [f_lo / nyq, f_hi / nyq], btype="bandpass", output="sos")
+    return sosfilt(sos, x).astype(np.float64)
+
+
+def _band_limited_noise(fs: int, N: int, band: Tuple[float, float], seed: int, level: float = 0.8) -> np.ndarray:
+    """Band-limited white noise, causal filtering."""
     rng = np.random.default_rng(seed)
     u = rng.standard_normal(N).astype(np.float64)
+    u = _bandpass_causal(u, fs, band, order=4)
 
-    f1, f2 = float(band[0]), float(band[1])
-    f2n = min(f2 / (fs / 2), 0.99)
-    f1n = max(f1 / (fs / 2), 1e-6)
-    if f2n > f1n:
-        b, a = butter(4, [f1n, f2n], btype="bandpass")
-        u = filtfilt(b, a, u)
-
-    u = u / (np.max(np.abs(u)) + 1e-12)
+    # normalize to RMS ~= level (roughly)
+    rms = float(np.sqrt(np.mean(u * u) + 1e-18))
+    if rms > 0:
+        u = u * (float(level) / rms)
     return u
 
+
+def _convolve_N(x: np.ndarray, h: np.ndarray, N: int) -> np.ndarray:
+    return np.convolve(x, h, mode="full")[:N]
+
+
 def build_rmt_calibration_signals(
+    *,
+    # ★NEW: physical source drive for primary disturbances
+    x_drive: np.ndarray,
+    # reference signal (can be non-ideal); used only as "available reference" if needed
     x_ref: np.ndarray,
     fs: int,
-    # primary paths (disturbance)
+    # primary paths: source -> each mic (remote/monitor)
     P_e: np.ndarray, P_m1: np.ndarray, P_m2: np.ndarray,
-    # true secondary paths (control -> mic)
+    # true secondary paths: control -> each mic
     G_e: np.ndarray, G_m1: np.ndarray, G_m2: np.ndarray,
-    # estimated secondary paths (for subtraction)
+    # estimated secondary paths used to form disturbance estimates
     Ghat_e: np.ndarray, Ghat_m1: np.ndarray, Ghat_m2: np.ndarray,
     # calibration settings
     calib_seconds: float,
-    u_band: tuple[float, float],
-    u_level: float,
+    u_band: Tuple[float, float] = (30.0, 1800.0),
+    u_level: float = 0.8,
     seed: int = 0,
-) -> dict:
+) -> Dict[str, np.ndarray]:
     """
-    Paper-like calibration:
-      - generate a control-like signal u_cal (band-limited)
-      - compute mic pressures including control sound: p = d + G*u
-      - estimate disturbances by subtracting estimated control contribution:
-          d_hat = p - Ghat*u
-      Returns dm1_hat, dm2_hat, de_hat_dist for observation-filter fitting.
+    Build signals for fitting observation filters o1,o2 in RMT.
+
+    Key point:
+      - True disturbances d_* MUST be generated from x_drive (physical source drive),
+        NOT from x_ref (reference mic observation).
+
+    During calibration we inject control signal u_cal and observe pressures:
+      p_* = d_* + (G_* * u_cal)
+
+    Then form estimated disturbances using Ghat:
+      d_*_hat = p_* - (Ghat_* * u_cal)
+
+    Finally, the "teacher" for O fitting is d_e_hat at the remote point.
     """
-    N = int(calib_seconds * fs)
-    N = min(N, len(x_ref))
-    x = x_ref[:N].astype(np.float64)
+    x_drive = np.asarray(x_drive, dtype=np.float64)
+    x_ref = np.asarray(x_ref, dtype=np.float64)
+    N_all = int(min(len(x_drive), len(x_ref)))
+    if N_all <= 0:
+        raise ValueError("x_drive/x_ref length must be > 0")
 
-    # disturbance-only components
-    d_e = np.convolve(x, P_e, mode="full")[:N]
-    d_m1 = np.convolve(x, P_m1, mode="full")[:N]
-    d_m2 = np.convolve(x, P_m2, mode="full")[:N]
+    N = int(round(float(calib_seconds) * fs))
+    N = int(min(N, N_all))
+    if N <= 0:
+        raise ValueError("calib_seconds too short for given fs / signals")
 
-    # control-like calibration signal
-    u = _band_limited_noise(N, fs, u_band, seed=seed + 999)
-    u = u * float(u_level)  # set level
+    x_drive = x_drive[:N]
+    x_ref = x_ref[:N]  # not used for physics, but returned for logging/consistency
 
-    # true control contributions
-    ye_true  = np.convolve(u, G_e,  mode="full")[:N]
-    ym1_true = np.convolve(u, G_m1, mode="full")[:N]
-    ym2_true = np.convolve(u, G_m2, mode="full")[:N]
+    # calibration control injection (band-limited noise)
+    u_cal = _band_limited_noise(fs=fs, N=N, band=u_band, seed=seed, level=float(u_level))
 
-    # measured pressures at each mic
-    p_e  = d_e  + ye_true
-    p_m1 = d_m1 + ym1_true
-    p_m2 = d_m2 + ym2_true
+    # ---- true disturbances from x_drive ----
+    d_e = _convolve_N(x_drive, P_e, N)
+    d_m1 = _convolve_N(x_drive, P_m1, N)
+    d_m2 = _convolve_N(x_drive, P_m2, N)
 
-    # subtract estimated control contribution to estimate disturbances
-    ye_hat  = np.convolve(u, Ghat_e,  mode="full")[:N]
-    ym1_hat = np.convolve(u, Ghat_m1, mode="full")[:N]
-    ym2_hat = np.convolve(u, Ghat_m2, mode="full")[:N]
+    # ---- true control contribution ----
+    y_e = _convolve_N(u_cal, G_e, N)
+    y_m1 = _convolve_N(u_cal, G_m1, N)
+    y_m2 = _convolve_N(u_cal, G_m2, N)
 
-    d_e_hat_dist  = p_e  - ye_hat
-    d_m1_hat_dist = p_m1 - ym1_hat
-    d_m2_hat_dist = p_m2 - ym2_hat
+    # ---- true observed pressures at mics during calibration ----
+    p_e = d_e + y_e
+    p_m1 = d_m1 + y_m1
+    p_m2 = d_m2 + y_m2
+
+    # ---- estimated control contributions using estimated secondary paths ----
+    yhat_e = _convolve_N(u_cal, Ghat_e, N)
+    yhat_m1 = _convolve_N(u_cal, Ghat_m1, N)
+    yhat_m2 = _convolve_N(u_cal, Ghat_m2, N)
+
+    # ---- estimated disturbances (what O sees) ----
+    d_e_hat_dist = p_e - yhat_e
+    d_m1_hat_dist = p_m1 - yhat_m1
+    d_m2_hat_dist = p_m2 - yhat_m2
 
     return {
-        "N": N,
-        "u_cal": u,
-        "d_e": d_e, "d_m1": d_m1, "d_m2": d_m2,
-        "p_e": p_e, "p_m1": p_m1, "p_m2": p_m2,
+        "N": np.array([N], dtype=np.int64),
+
+        "x_drive": x_drive,
+        "x_ref": x_ref,
+
+        "u_cal": u_cal,
+
+        "d_e": d_e,
+        "d_m1": d_m1,
+        "d_m2": d_m2,
+
+        "p_e": p_e,
+        "p_m1": p_m1,
+        "p_m2": p_m2,
+
         "d_e_hat_dist": d_e_hat_dist,
         "d_m1_hat_dist": d_m1_hat_dist,
         "d_m2_hat_dist": d_m2_hat_dist,

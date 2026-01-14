@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional, Tuple
 
 import numpy as np
 
@@ -29,6 +29,7 @@ from anc_sim.adaptive.fxlms_rmt import fxlms_rmt_two_monitor_one_error
 from anc_sim.rmt.calibration import build_rmt_calibration_signals
 from anc_sim.analysis.rmt_plots import plot_rmt_observation_filters
 from anc_sim.analysis.rmt_diagnostics import plot_rmt_de_reconstruction
+from anc_sim.dsp.reference import make_reference_signal
 
 # 追加：バンド制限ピンク
 from anc_sim.dsp.noise import generate_band_limited_pink
@@ -118,6 +119,58 @@ def _build_input_signal(cfg: ExperimentConfig, config_path: Path) -> tuple[np.nd
     return x, fs
 
 
+def _build_reference_signal(
+    x_source: np.ndarray,
+    fs: int,
+    cfg: ExperimentConfig,
+    pri_pos: np.ndarray,
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """
+    Build non-ideal reference signal x_ref.
+
+    Returns:
+      x_ref: reference signal (length N)
+      meta: dict of extra arrays to optionally save (e.g., P_ref)
+
+    If cfg.io.reference.enable is False (or missing), returns x_source as-is.
+    """
+    meta: dict[str, np.ndarray] = {}
+
+    ref_cfg = getattr(cfg.io, "reference", None)
+    if ref_cfg is None or not getattr(ref_cfg, "enable", False):
+        return x_source, meta
+
+    geo = cfg.geometry
+    ref_pos = getattr(geo, "reference_mic", None)
+    if ref_pos is None:
+        raise ValueError("io.reference.enable=true but geometry.reference_mic is not set")
+
+    # Primary path: primary_source -> reference_mic
+    P_ref = make_air_path_ir(
+        distance(pri_pos, ref_pos),
+        fs,
+        tail_ms=cfg.paths.primary.tail_ms,
+        add_lp=True,
+        reflections=cfg.paths.primary.reflections,
+    )
+    meta["P_ref"] = P_ref
+
+    # Optional band; allow disabling by setting band to None in schema/loader
+    band = getattr(ref_cfg, "band", (30.0, 3000.0))
+
+    x_ref = make_reference_signal(
+        x_source=x_source,
+        fs=fs,
+        P_ref=P_ref,
+        snr_db=float(getattr(ref_cfg, "snr_db", 25.0)),
+        extra_delay_ms=float(getattr(ref_cfg, "extra_delay_ms", 0.0)),
+        band=band,
+        seed=int(cfg.io.seed) + 777,
+    )
+
+    return x_ref, meta
+
+
 def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     # ---- results dir ----
     run_dir = make_run_dir(cfg.run.results_root, cfg.run.name, cfg.io.seed)
@@ -126,6 +179,11 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     # ---- input (wav/pink) ----
     x, fs = _build_input_signal(cfg, config_path)
     N = len(x)
+
+    # ---- build (possibly non-ideal) reference signal ----
+    # NOTE: for non-ideal reference we need primary_source position.
+    pri_pos = cfg.geometry.primary_source
+    x_ref, ref_meta = _build_reference_signal(x_source=x, fs=fs, cfg=cfg, pri_pos=pri_pos)
 
     # ---- RMT branch ----
     if cfg.rmt.enable:
@@ -217,7 +275,8 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         #   ★ teacher は remote_point 用
         # -------------------------
         cal = build_rmt_calibration_signals(
-            x_ref=x, fs=fs,
+            x_drive=x,
+            x_ref=x_ref, fs=fs,
             P_e=P_rem, P_m1=P_m1, P_m2=P_m2,
             G_e=G_rem, G_m1=G_m1, G_m2=G_m2,
             Ghat_e=Ghat_rem, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
@@ -243,7 +302,7 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         # -------------------------
         # 6) Diagnostics plots (no show yet)
         # -------------------------
-        if cfg.analysis.make_plots:
+        if cfg.analysis.make_plots and getattr(cfg.analysis, "rmt_calib_plots", False):
             plot_rmt_observation_filters(o1, o2, fs, title=f"RMT O(f) [{cfg.run.name}]")
             plot_rmt_de_reconstruction(
                 de_teacher=cal["d_e_hat_dist"],
@@ -259,7 +318,8 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         # 7) Control: RMT-FXLMS targeting remote_point
         # -------------------------
         fx = fxlms_rmt_two_monitor_one_error(
-            x_ref=x,
+            x_drive=x,
+            x_ref=x_ref,
             P_e=P_rem, P_m1=P_m1, P_m2=P_m2,
             G_e=G_rem, G_m1=G_m1, G_m2=G_m2,
             Ghat_e=Ghat_rem, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
@@ -296,6 +356,7 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         # -------------------------
         arrays = {
             "x": x,
+            "x_ref": x_ref,
 
             "d_remote": d_remote,
             "e_true_remote": e_true_remote,
@@ -321,6 +382,10 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             "model_delay_samples": fx["model_delay_samples"],
         }
 
+        # Save reference-path metadata if present
+        for k, v in ref_meta.items():
+            arrays[k] = v
+
         arrays.update({
             "cal_u": cal["u_cal"],
             "cal_p_remote": cal["p_e"],
@@ -336,6 +401,7 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
 
         if cfg.io.save_error_wav:
             save_wav(run_dir, "input_x.wav", x, fs)
+            save_wav(run_dir, "input_x_ref.wav", x_ref, fs)
             save_wav(run_dir, "remote_true.wav", e_true_remote, fs)
             save_wav(run_dir, "remote_hat.wav", e_hat_remote, fs)
             save_wav(run_dir, "error_mic_true.wav", e_true_err, fs)
@@ -373,7 +439,7 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         S_hat = S.copy()
 
     fx = fxlms_nlms_vector(
-        x_ref=x,
+        x_ref=x_ref,
         P=P,
         S_true=S,
         S_hat=S_hat,
@@ -386,24 +452,25 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     )
     y, e, d, w = fx["y"], fx["e"], fx["d"], fx["w"]
 
-    ev = {}
-    if cfg.analysis.make_plots and cfg.analysis.rmt_calib_plots:
-        plot_rmt_observation_filters(o1, o2, fs, title=f"RMT O(f) [{cfg.run.name}]")
-        plot_rmt_de_reconstruction(
-            de_teacher=cal["d_e_hat_dist"],
-            dm1=cal["d_m1_hat_dist"],
-            dm2=cal["d_m2_hat_dist"],
-            o1=o1, o2=o2,
-            fs=fs,
-            title=f"RMT calibration d_e recon [{cfg.run.name}]",
-            show_seconds=1.0,
-        )
+    arrays = {
+        "x": x,
+        "x_ref": x_ref,
+        "d": d,
+        "e": e,
+        "y": y,
+        "P": P,
+        "S": S,
+        "S_hat": S_hat,
+        "w": w,
+    }
+    for k, v in ref_meta.items():
+        arrays[k] = v
 
-    arrays = {"x": x, "d": d, "e": e, "y": y, "P": P, "S": S, "S_hat": S_hat, "w": w}
     save_arrays_npz(run_dir, arrays)
 
     if cfg.io.save_error_wav:
         save_wav(run_dir, "input_x.wav", x, fs)
+        save_wav(run_dir, "input_x_ref.wav", x_ref, fs)
         save_wav(run_dir, "error_at_mic.wav", e, fs)
 
     if cfg.analysis.make_plots:
@@ -411,6 +478,6 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         import matplotlib.pyplot as plt
         plt.show()
 
-    out = {"run_dir": str(run_dir), "fs": fs, "evaluation": ev, "config": config_to_dict(cfg)}
+    out = {"run_dir": str(run_dir), "fs": fs, "evaluation": {}, "config": config_to_dict(cfg)}
     print(f"Saved results to: {run_dir}")
     return out

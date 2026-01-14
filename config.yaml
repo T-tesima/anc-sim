@@ -9,8 +9,13 @@ io:
   fs_target: 16000
   seed: 0
   save_error_wav: true
-  pink_band: [30, 3000]
+  pink_band: [30, 1500]
   pink_level: 0.8
+  reference:
+    enable: true
+    snr_db: 40.0           # 参照SNR（20〜40くらいで試す）
+    extra_delay_ms: 0.0    # 参照に追加で入る遅延（計測・I/Oを模擬）
+    band: [30.0, 3000.0]   # 参照マイク帯域（Noneにしたければ省略OK）
 
 fxlms:
   Lw: 512
@@ -69,7 +74,8 @@ geometry:
   monitor2: [0.20, -0.10]
   remote_point: [0.40, 0.0]   # 観測フィルタ O のターゲット
   error_mic:    [0.40, 0.0]  # 実際の誤差マイク（少しずらす）
-  primary_source: [-0.80, 0.0]   # 外乱源（一次音源）の仮想位置
+  primary_source: [-0.90, 0.0]   # 外乱源（一次音源）の仮想位置
+  reference_mic: [-0.80, 0.0]  # 参照マイクの仮想位置
 
 rmt:
   enable: true

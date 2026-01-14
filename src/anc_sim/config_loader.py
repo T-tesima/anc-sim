@@ -8,7 +8,7 @@ import yaml
 
 from anc_sim.config_schema import (
     ExperimentConfig,
-    RunConfig, IOConfig, FXLMSConfig,
+    RunConfig, IOConfig, ReferenceConfig, FXLMSConfig,
     PrimaryPathConfig, SecondaryPathConfig, SecondaryRingConfig, PathsConfig,
     SecondaryIDConfig, AnalysisConfig,
     GeometryConfig, RMTConfig, RMTCalibConfig,
@@ -85,6 +85,18 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
     if not isinstance(io_raw, dict):
         raise ValueError("io must be a mapping (dict).")
 
+    # --- io.reference (non-ideal reference) ---
+    ref_raw = (io_raw.get("reference", {}) or {})
+    if not isinstance(ref_raw, dict):
+        raise ValueError("io.reference must be a mapping (dict).")
+
+    reference = ReferenceConfig(
+        enable=bool(ref_raw.get("enable", False)),
+        snr_db=float(ref_raw.get("snr_db", 25.0)),
+        extra_delay_ms=float(ref_raw.get("extra_delay_ms", 0.0)),
+        band=_as_band("io.reference.band", ref_raw.get("band", None), default=(30.0, 3000.0)),
+    )
+
     io = IOConfig(
         input_wav=_require(io_raw, "input_wav"),
         seconds=io_raw.get("seconds", None),
@@ -94,6 +106,7 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         source=str(io_raw.get("source", "wav")),
         pink_band=_as_band("io.pink_band", io_raw.get("pink_band", None), default=(30.0, 1500.0)),
         pink_level=float(io_raw.get("pink_level", 0.8)),
+        reference=reference,
     )
 
     # --- fxlms ---
@@ -182,6 +195,11 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
     if not isinstance(geo_raw, dict):
         raise ValueError("geometry must be a mapping (dict).")
 
+    ref_mic = geo_raw.get("reference_mic", None)
+    reference_mic = None
+    if ref_mic is not None:
+        reference_mic = _as_float_pair("geometry.reference_mic", ref_mic)
+
     geometry = GeometryConfig(
         secondary_source=_as_float_pair("geometry.secondary_source", _require(geo_raw, "secondary_source")),
         monitor1=_as_float_pair("geometry.monitor1", _require(geo_raw, "monitor1")),
@@ -189,7 +207,9 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         remote_point=_as_float_pair("geometry.remote_point", _require(geo_raw, "remote_point")),
         error_mic=_as_float_pair("geometry.error_mic", _require(geo_raw, "error_mic")),
         primary_source=_as_float_pair("geometry.primary_source", _require(geo_raw, "primary_source")),
+        reference_mic=reference_mic,
     )
+
 
     # --- rmt ---
     rmt_raw = _require(raw, "rmt")
