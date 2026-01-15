@@ -83,6 +83,8 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         source=str(io_raw.get("source", "wav")),
         pink_band=_as_band("io.pink_band", io_raw.get("pink_band", None), default=(30.0, 1500.0)),
         pink_level=float(io_raw.get("pink_level", 0.8)),
+        white_band=_as_band("io.white_band", io_raw.get("white_band", None), default=(30.0, 3000.0)),
+        white_level=float(io_raw.get("white_level", 0.8)),
         reference=reference,
     )
 

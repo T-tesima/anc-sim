@@ -37,6 +37,9 @@ class IOConfig:
     pink_band: Tuple[float, float] = (30.0, 1500.0)
     pink_level: float = 0.8
 
+    white_band: Tuple[float, float] = (30.0, 3000.0)
+    white_level: float = 0.8
+
     # reference signal
     reference: ReferenceConfig = field(default_factory=ReferenceConfig)
 

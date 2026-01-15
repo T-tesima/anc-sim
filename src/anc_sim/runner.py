@@ -36,8 +36,8 @@ from anc_sim.analysis.rmt_diagnostics import plot_rmt_de_reconstruction
 # non-ideal reference
 from anc_sim.dsp.reference import make_reference_signal
 
-# band-limited pink
-from anc_sim.dsp.noise import generate_band_limited_pink
+# band-limited noise
+from anc_sim.dsp.noise import generate_band_limited_pink, generate_band_limited_white
 
 
 def _secondary_ir_at_distance(dist_m: float, fs: int, cfg: ExperimentConfig) -> np.ndarray:
@@ -70,12 +70,28 @@ def _convolve_N(x: np.ndarray, h: np.ndarray, N: int) -> np.ndarray:
 def _build_input_signal(cfg: ExperimentConfig, config_path: Path) -> tuple[np.ndarray, int]:
     src = str(getattr(cfg.io, "source", "wav")).lower()
 
+    # pink
     if src == "pink":
         fs = int(cfg.io.fs_target)
         seconds = float(cfg.io.seconds) if cfg.io.seconds is not None else 60.0
         band = getattr(cfg.io, "pink_band", (30.0, 1500.0))
         level = float(getattr(cfg.io, "pink_level", 0.8))
         x = generate_band_limited_pink(fs=fs, seconds=seconds, band=band, seed=int(cfg.io.seed), level=level)
+        x = dc_cut(x, fs)
+        x = peak_normalize(x)
+        return x, fs
+
+    # white
+    if src == "white":
+        fs = int(cfg.io.fs_target)
+        seconds = float(cfg.io.seconds) if cfg.io.seconds is not None else 60.0
+        band = getattr(cfg.io, "white_band", (30.0, 3000.0))
+        level = float(getattr(cfg.io, "white_level", 0.8))
+
+        x = generate_band_limited_white(
+            fs=fs, seconds=seconds, band=band,
+            seed=int(cfg.io.seed), level=level,
+        )
         x = dc_cut(x, fs)
         x = peak_normalize(x)
         return x, fs

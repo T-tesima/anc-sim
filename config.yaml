@@ -4,7 +4,7 @@ run:
 
 io:
   input_wav: "wind.wav"
-  source: pink       # "wav" or "pink"
+  source: white       # "wav" or "pink" or "white"
   seconds: 60
   fs_target: 16000
   seed: 0
@@ -12,6 +12,9 @@ io:
 
   pink_band: [30, 1500]
   pink_level: 0.8
+
+  white_band: [30, 1500]
+  white_level: 0.8
 
   reference:
     enable: true
