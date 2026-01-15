@@ -16,10 +16,11 @@ class RunConfig:
 
 @dataclass(frozen=True)
 class ReferenceConfig:
-    """(3) Non-ideal reference signal settings."""
+    """Non-ideal reference signal settings."""
     enable: bool = False
     snr_db: float = 25.0
     extra_delay_ms: float = 0.0
+    # None にできるようにしたい場合は Optional[Tuple[float,float]] に変更してください
     band: Tuple[float, float] = (30.0, 3000.0)
 
 
@@ -36,7 +37,7 @@ class IOConfig:
     pink_band: Tuple[float, float] = (30.0, 1500.0)
     pink_level: float = 0.8
 
-    # (3) reference signal
+    # reference signal
     reference: ReferenceConfig = field(default_factory=ReferenceConfig)
 
 
@@ -62,7 +63,7 @@ class FXLMSConfig:
 class PrimaryPathConfig:
     distance_m: float = 0.80
     tail_ms: float = 32.0
-    reflections: List[Tuple[float, float]] = field(default_factory=list)  # [(extra_dist, gain), ...]
+    reflections: List[Tuple[float, float]] = field(default_factory=list)  # [(extra_dist_m, gain), ...]
 
 
 @dataclass(frozen=True)
@@ -129,11 +130,20 @@ class GeometryConfig:
     secondary_source: Tuple[float, float]
     monitor1: Tuple[float, float]
     monitor2: Tuple[float, float]
-    remote_point: Tuple[float, float]   # O を作るターゲット
-    error_mic: Tuple[float, float]      # 実際の誤差マイク
+
+    # ★フィルタ更新に使う「誤差マイク」（= update_mic の正式名称）
+    #   - RMT=true  : 推定誤差 e_hat を作って更新する点（teacher/target for observation filters もここ）
+    #   - RMT=false : 実誤差 e をそのまま使って更新する点
+    error_mic: Tuple[float, float]
+
+    # ★制御したい「目的点」（評価点）
+    #   - ここは更新には使わず、性能評価（真の音圧）に使う
+    target_point: Tuple[float, float]
+
+    # primary noise source position
     primary_source: Tuple[float, float]
 
-    # (3) reference mic location (optional)
+    # reference mic location (optional)
     reference_mic: Optional[Tuple[float, float]] = None
 
 

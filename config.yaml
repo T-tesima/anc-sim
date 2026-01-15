@@ -1,21 +1,23 @@
 run:
-  name: "wind_baseline"
+  name: "wind_test"
   results_root: "results"
 
 io:
   input_wav: "wind.wav"
-  source: pink       # "wav" or pink
+  source: pink       # "wav" or "pink"
   seconds: 60
   fs_target: 16000
   seed: 0
   save_error_wav: true
+
   pink_band: [30, 1500]
   pink_level: 0.8
+
   reference:
     enable: true
-    snr_db: 40.0           # 参照SNR（20〜40くらいで試す）
-    extra_delay_ms: 0.0    # 参照に追加で入る遅延（計測・I/Oを模擬）
-    band: [30.0, 3000.0]   # 参照マイク帯域（Noneにしたければ省略OK）
+    snr_db: 40.0
+    extra_delay_ms: 0.0
+    band: [30.0, 3000.0]   # null にすると帯域制限なし（ただし filtfilt を使うなら非因果注意）
 
 fxlms:
   Lw: 512
@@ -42,14 +44,13 @@ paths:
       offset_samples: 20
       length: 10
       gain: 0.05
-
     reflections:
       - [0.25, 0.18]
       - [0.60, 0.10]
       - [1.20, 0.06]
 
 secondary_id:
-  enable: true           # true: NLMS同定, false: 理想
+  enable: true
   id_seconds: 2.0
   Lhat: 256
   mu_id: 0.2
@@ -61,29 +62,29 @@ secondary_id:
 
 analysis:
   make_plots: true
-  rmt_calib_plots: false   # RMTキャリブレーション系の図を出す/出さない
-
-
-
-# RMTパラメータ
+  rmt_calib_plots: false
 
 geometry:
-  # 2D平面 [m]
+  primary_source:  [-0.90, 0.0]
+  reference_mic: [-0.80, 0.0]
   secondary_source: [0.0, 0.0]
+
   monitor1: [0.20, 0.10]
   monitor2: [0.20, -0.10]
-  remote_point: [0.40, 0.0]   # 観測フィルタ O のターゲット
-  error_mic:    [0.40, 0.0]  # 実際の誤差マイク（少しずらす）
-  primary_source: [-0.90, 0.0]   # 外乱源（一次音源）の仮想位置
-  reference_mic: [-0.80, 0.0]  # 参照マイクの仮想位置
+
+  # ★更新に使う誤差マイク（update point）
+  error_mic:    [0.40, 0.0]
+
+  # ★本当に音を下げたい目的点（評価点）
+  target_point: [0.40, 0.0]   # 例: [0.40, 0.10] にズラして影響を見る
 
 rmt:
   enable: true
-  J: 128              # 観測フィルタ o1,o2 の長さ
-  beta: 1.0e-3        # ridge正則化（式(1)の β）
-  model_delay_ms: 0.0 # 観測フィルタ設計用モデリング遅延
+  J: 128
+  beta: 1.0e-3
+  model_delay_ms: 0.0
 
   calib:
     seconds: 2.0
     u_band: [30.0, 1800.0]
-    u_level: 0.8     # uの振幅（クリップ前）
+    u_level: 0.8
