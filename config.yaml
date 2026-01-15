@@ -79,7 +79,7 @@ geometry:
   target_point: [0.40, 0.0]   # 例: [0.40, 0.10] にズラして影響を見る
 
 rmt:
-  enable: true
+  enable: false
   J: 128
   beta: 1.0e-3
   model_delay_ms: 0.0
