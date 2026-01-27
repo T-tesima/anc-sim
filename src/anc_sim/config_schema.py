@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional, List, Tuple
-
+from typing import Optional, List, Tuple, Literal
 
 # -----------------
 # Run / IO
@@ -16,11 +15,9 @@ class RunConfig:
 
 @dataclass(frozen=True)
 class ReferenceConfig:
-    """Non-ideal reference signal settings."""
     enable: bool = False
     snr_db: float = 25.0
     extra_delay_ms: float = 0.0
-    # None なら帯域制限しない
     band: Optional[Tuple[float, float]] = (30.0, 3000.0)
 
 
@@ -32,15 +29,12 @@ class IOConfig:
     seed: int = 0
     save_error_wav: bool = True
 
-    # Input source selection
     source: str = "wav"  # "wav" / "pink" / "white"
     pink_band: Tuple[float, float] = (30.0, 1500.0)
     pink_level: float = 0.8
-
     white_band: Tuple[float, float] = (30.0, 3000.0)
     white_level: float = 0.8
 
-    # reference signal
     reference: ReferenceConfig = field(default_factory=ReferenceConfig)
 
 
@@ -66,7 +60,7 @@ class FXLMSConfig:
 class PrimaryPathConfig:
     distance_m: float = 0.80
     tail_ms: float = 32.0
-    reflections: List[Tuple[float, float]] = field(default_factory=list)  # [(extra_dist_m, gain), ...]
+    reflections: List[Tuple[float, float]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -83,8 +77,6 @@ class SecondaryPathConfig:
     L: int = 256
     lp_ms: float = 0.15
     ring: SecondaryRingConfig = field(default_factory=SecondaryRingConfig)
-
-    # optional early reflections for secondary path: [(extra_dist_m, gain), ...]
     reflections: List[Tuple[float, float]] = field(default_factory=list)
 
 
@@ -101,16 +93,13 @@ class PathsConfig:
 @dataclass(frozen=True)
 class SecondaryIDConfig:
     enable: bool = True
-
-    # NLMS identification params
     id_seconds: float = 1.5
     Lhat: int = 256
     mu_id: float = 0.2
     eps: float = 1e-6
     leak: float = 0.0
-
     snr_db: float = 35.0
-    band: Tuple[float, float] = (30.0, 1800.0)  # Hz
+    band: Tuple[float, float] = (30.0, 1800.0)
     mild_nonlinear: float = 0.0
 
 
@@ -125,6 +114,34 @@ class AnalysisConfig:
 
 
 # -----------------
+# Geometry schedule
+# -----------------
+
+ScheduleMode = Literal["fixed", "converged_plus"]
+
+@dataclass(frozen=True)
+class ErrorMicScheduleConfig:
+    enable: bool = False
+    mode: ScheduleMode = "fixed"
+
+    # fixed mode
+    dwell_seconds: float = 20.0
+
+    # converged_plus mode
+    post_settle_seconds: float = 10.0
+
+    # convergence criterion (A)
+    delta_db: float = 1.0
+    hold_seconds: float = 1.0
+    tail_seconds: float = 5.0
+    rms_win_seconds: float = 0.20
+    rms_hop_seconds: float = 0.02
+
+    # positions
+    positions: List[Tuple[float, float]] = field(default_factory=list)
+
+
+# -----------------
 # Geometry / RMT
 # -----------------
 
@@ -133,17 +150,11 @@ class GeometryConfig:
     secondary_source: Tuple[float, float]
     monitor1: Tuple[float, float]
     monitor2: Tuple[float, float]
-
-    # ★誤差マイク（更新点）
-    #   - RMT=true  : 推定誤差 e_hat を作って更新する点（観測フィルタのteacher/targetもここ）
-    #   - RMT=false : 実誤差 e をそのまま使って更新する点
     error_mic: Tuple[float, float]
-
-    # primary noise source position
     primary_source: Tuple[float, float]
-
-    # reference mic location (optional)
     reference_mic: Optional[Tuple[float, float]] = None
+
+    error_mic_schedule: ErrorMicScheduleConfig = field(default_factory=ErrorMicScheduleConfig)
 
 
 @dataclass(frozen=True)
@@ -176,21 +187,3 @@ class ExperimentConfig:
     analysis: AnalysisConfig
     geometry: GeometryConfig
     rmt: RMTConfig
-
-@dataclass
-class ErrorMicScheduleConfig:
-    enable: bool = False
-    dwell_seconds: float = 20.0
-    positions: List[Tuple[float, float]] = field(default_factory=list)
-
-@dataclass
-class GeometryConfig:
-    secondary_source: Tuple[float, float]
-    monitor1: Tuple[float, float]
-    monitor2: Tuple[float, float]
-    error_mic: Tuple[float, float]
-    primary_source: Tuple[float, float]
-    reference_mic: Optional[Tuple[float, float]] = None
-
-    # ★追加
-    error_mic_schedule: ErrorMicScheduleConfig = field(default_factory=ErrorMicScheduleConfig)

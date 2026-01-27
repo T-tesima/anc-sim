@@ -158,9 +158,25 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     positions = [_as_float_pair("geometry.error_mic_schedule.positions", p) for p in positions_raw]
 
+    mode = str(sched_raw.get("mode", "fixed")).lower()
+    if mode not in ("fixed", "converged_plus"):
+        raise ValueError("geometry.error_mic_schedule.mode must be 'fixed' or 'converged_plus'")
+
     error_mic_schedule = ErrorMicScheduleConfig(
         enable=bool(sched_raw.get("enable", False)),
+        mode=mode,
         dwell_seconds=float(sched_raw.get("dwell_seconds", 20.0)),
+
+        # converged_plus
+        post_settle_seconds=float(sched_raw.get("post_settle_seconds", 10.0)),
+
+        # convergence criterion A
+        delta_db=float(sched_raw.get("delta_db", 1.0)),
+        hold_seconds=float(sched_raw.get("hold_seconds", 1.0)),
+        tail_seconds=float(sched_raw.get("tail_seconds", 5.0)),
+        rms_win_seconds=float(sched_raw.get("rms_win_seconds", 0.20)),
+        rms_hop_seconds=float(sched_raw.get("rms_hop_seconds", 0.02)),
+
         positions=positions,
     )
 

@@ -22,7 +22,7 @@ from anc_sim.pipeline.paths import (
 )
 
 from anc_sim.pipeline.rmt.types import ErrorMicModel, FixedMonitorPack, PrecomputeResult
-from anc_sim.pipeline.rmt.schedule import gp_with_error_mic, get_error_mic_positions
+from anc_sim.pipeline.rmt.schedule import gp_with_error_mic, get_error_mic_schedule
 
 
 def _identify_secondary_once(true_s: np.ndarray, fs: int, cfg: ExperimentConfig, seed: int) -> np.ndarray:
@@ -66,7 +66,9 @@ def precompute_error_mic_models(
     Ghat_m1 = _identify_secondary_once(G_m1, fs, cfg, seed=cfg.io.seed + 102)
     Ghat_m2 = _identify_secondary_once(G_m2, fs, cfg, seed=cfg.io.seed + 103)
 
-    positions, dwell = get_error_mic_positions(cfg, gp)
+    sched = get_error_mic_schedule(cfg, gp)
+    positions = sched.positions
+    dwell = sched.dwell_seconds
 
     models: List[ErrorMicModel] = []
     diag: Dict[str, Any] = {

@@ -1,3 +1,4 @@
+# src/anc_sim/pipeline/rmt/types.py
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -33,3 +34,16 @@ class PrecomputeResult:
     models: List[ErrorMicModel]
     fixed: FixedMonitorPack
     diag: Dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ErrorMicSchedule:
+    """
+    mode:
+      - "fixed"          : dwell_secondsで切替
+      - "converged_plus" : 収束(A) + post_settle_secondsで切替
+    """
+    positions: List[Tuple[float, float]]
+    mode: str
+    dwell_seconds: float
+    conv_params: Dict[str, float]

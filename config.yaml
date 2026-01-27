@@ -4,8 +4,8 @@ run:
 
 io:
   input_wav: "wind.wav"
-  source: white       # "wav" or "pink" or "white"
-  seconds: 60
+  source: white       # wav | pink | white
+  seconds: 100
   fs_target: 16000
   seed: 0
   save_error_wav: true
@@ -75,15 +75,27 @@ geometry:
   monitor1: [0.20, 0.10]
   monitor2: [0.20, -0.10]
 
-  error_mic:    [0.40, 0.0]
-
+  error_mic: [0.40, 0.00]  #  error_mic_schedule:false のときに使われる座標
   error_mic_schedule:
     enable: true
-    dwell_seconds: 20.0
+    mode: converged_plus          # fixed | converged_plus
+    post_settle_seconds: 10.0     # 収束後10秒待つ
+
+    # 収束判定(A)
+    delta_db: 1.0
+    hold_seconds: 1.0
+    tail_seconds: 5.0
+    rms_win_seconds: 0.20
+    rms_hop_seconds: 0.02
+
+    # positions
     positions:
-      - [0.40, 0.0]
-      - [0.80, 0.0]
-      - [1.60, 0.0]
+      - [0.40, 0.00]
+      - [0.50, 0.00]
+      - [0.60, 0.00]
+
+    # fixedモード互換（mode: fixed のときだけ使われる）
+    dwell_seconds: 20.0
 
 rmt:
   enable: true
