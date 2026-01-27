@@ -46,7 +46,12 @@ def run_rmt_pipeline(
     if cfg.analysis.make_plots:
         evaluation = evaluate_and_plot(
             fx["d_e"], fx["e_true"], fs,
-            title_prefix=f"RMT-ANC ERROR_MIC ({fx['schedule_mode']}) [{cfg.run.name}]"
+            title_prefix=f"RMT-ANC ERROR_MIC ({fx['schedule_mode']}) [{cfg.run.name}]",
+            pos_index=fx["pos_index"],
+            pos_list=fx["pos_list"],
+            delta_db=cfg.geometry.error_mic_schedule.delta_db,
+            hold_seconds=cfg.geometry.error_mic_schedule.hold_seconds,
+            tail_seconds=cfg.geometry.error_mic_schedule.tail_seconds,
         )
 
     arrays_core: Dict[str, Any] = {
