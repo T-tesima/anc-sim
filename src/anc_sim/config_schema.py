@@ -176,3 +176,21 @@ class ExperimentConfig:
     analysis: AnalysisConfig
     geometry: GeometryConfig
     rmt: RMTConfig
+
+@dataclass
+class ErrorMicScheduleConfig:
+    enable: bool = False
+    dwell_seconds: float = 20.0
+    positions: List[Tuple[float, float]] = field(default_factory=list)
+
+@dataclass
+class GeometryConfig:
+    secondary_source: Tuple[float, float]
+    monitor1: Tuple[float, float]
+    monitor2: Tuple[float, float]
+    error_mic: Tuple[float, float]
+    primary_source: Tuple[float, float]
+    reference_mic: Optional[Tuple[float, float]] = None
+
+    # ★追加
+    error_mic_schedule: ErrorMicScheduleConfig = field(default_factory=ErrorMicScheduleConfig)

@@ -13,6 +13,7 @@ from anc_sim.config_schema import (
     PrimaryPathConfig, SecondaryPathConfig, SecondaryRingConfig, PathsConfig,
     SecondaryIDConfig, AnalysisConfig,
     GeometryConfig, RMTConfig, RMTCalibConfig,
+    ErrorMicScheduleConfig,
 )
 
 def _require(d: Dict[str, Any], key: str) -> Any:
@@ -146,6 +147,23 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
     # geometry
     geo_raw = _require(raw, "geometry")
+
+    sched_raw = (geo_raw.get("error_mic_schedule", {}) or {})
+    if not isinstance(sched_raw, dict):
+        raise ValueError("geometry.error_mic_schedule must be a mapping (dict).")
+
+    positions_raw = sched_raw.get("positions", []) or []
+    if not isinstance(positions_raw, list):
+        raise ValueError("geometry.error_mic_schedule.positions must be a list.")
+
+    positions = [_as_float_pair("geometry.error_mic_schedule.positions", p) for p in positions_raw]
+
+    error_mic_schedule = ErrorMicScheduleConfig(
+        enable=bool(sched_raw.get("enable", False)),
+        dwell_seconds=float(sched_raw.get("dwell_seconds", 20.0)),
+        positions=positions,
+    )
+
     geometry = GeometryConfig(
         secondary_source=_as_float_pair("geometry.secondary_source", _require(geo_raw, "secondary_source")),
         monitor1=_as_float_pair("geometry.monitor1", _require(geo_raw, "monitor1")),
@@ -156,6 +174,7 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
 
         primary_source=_as_float_pair("geometry.primary_source", _require(geo_raw, "primary_source")),
         reference_mic=_as_float_pair("geometry.reference_mic", geo_raw["reference_mic"]) if "reference_mic" in geo_raw else None,
+        error_mic_schedule=error_mic_schedule,
     )
 
     # rmt
