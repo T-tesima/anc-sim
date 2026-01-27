@@ -12,7 +12,7 @@ from anc_sim.config_loader import config_to_dict
 from anc_sim.pipeline.geometry_points import build_geometry_points
 from anc_sim.pipeline.input_signal import build_input_signal
 from anc_sim.pipeline.reference import build_reference_signal
-from anc_sim.pipeline.rmt_pipeline import run_rmt_pipeline
+from anc_sim.pipeline.rmt import run_rmt_pipeline
 from anc_sim.pipeline.baseline_pipeline import run_baseline_pipeline
 
 

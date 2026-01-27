@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from typing import Any, Dict, Tuple
+import numpy as np
+
+from anc_sim.config_schema import ExperimentConfig
+from anc_sim.analysis.plots import evaluate_and_plot
+from anc_sim.pipeline.geometry_points import GeometryPoints
+
+from anc_sim.pipeline.rmt.schedule import get_error_mic_positions
+from anc_sim.pipeline.rmt.precompute import precompute_error_mic_models
+from anc_sim.pipeline.rmt.control_loop import rmt_fxlms_switching_loop
+
+
+def run_rmt_pipeline(
+    *,
+    x: np.ndarray,
+    x_ref: np.ndarray,
+    fs: int,
+    cfg: ExperimentConfig,
+    gp: GeometryPoints,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """
+    Returns:
+      evaluation, arrays_core, arrays_diag
+    """
+    # schedule
+    positions, dwell = get_error_mic_positions(cfg, gp)
+
+    # precompute models and fixed pack
+    pre = precompute_error_mic_models(x=x, x_ref=x_ref, fs=fs, cfg=cfg, gp=gp)
+
+    # control loop
+    fx = rmt_fxlms_switching_loop(
+        x=x, x_ref=x_ref, fs=fs, cfg=cfg,
+        models=pre.models,
+        fixed=pre.fixed,
+        dwell_seconds=dwell,
+    )
+
+    # evaluation
+    evaluation: Dict[str, Any] = {}
+    if cfg.analysis.make_plots:
+        evaluation = evaluate_and_plot(
+            fx["d_e"], fx["e_true"], fs,
+            title_prefix=f"RMT-ANC ERROR_MIC (switching) [{cfg.run.name}]"
+        )
+
+    arrays_core: Dict[str, Any] = {
+        "x": x,
+        "x_ref": x_ref,
+        "y": fx["y"],
+        "d_error_mic": fx["d_e"],
+        "e_true_error_mic": fx["e_true"],
+        "e_hat_error_mic": fx["e_hat"],
+        "pos_index": fx["pos_index"],
+        "pos_list": fx["pos_list"],
+        "dwell_seconds": np.array([fx["dwell_seconds"]], dtype=float),
+        "w_final": fx["w_final"],
+    }
+
+    arrays_diag: Dict[str, Any] = dict(pre.diag)
+    # ここで必要なら fixed の軽量情報も入れる
+    arrays_diag.update({
+        "model_delay_samp": np.array([pre.fixed.model_delay_samp], dtype=np.int64),
+    })
+
+    return evaluation, arrays_core, arrays_diag
