@@ -153,6 +153,30 @@ def _build_reference_signal(
     return x_ref, meta
 
 
+def _call_with_optional_kwargs(fn, required_kwargs: dict, optional_kwargs: dict):
+    """Call fn with required_kwargs plus any optional_kwargs that are accepted.
+
+    This keeps runner compatible with older/newer versions of internal APIs.
+    """
+    try:
+        import inspect
+        sig = inspect.signature(fn)
+        accepted = set(sig.parameters.keys())
+        call_kwargs = dict(required_kwargs)
+        for k, v in optional_kwargs.items():
+            if k in accepted:
+                call_kwargs[k] = v
+        return fn(**call_kwargs)
+    except Exception:
+        # Fallback: try with all kwargs, then without optional
+        try:
+            call_kwargs = dict(required_kwargs)
+            call_kwargs.update(optional_kwargs)
+            return fn(**call_kwargs)
+        except TypeError:
+            return fn(**required_kwargs)
+
+
 def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     run_dir = make_run_dir(cfg.run.results_root, cfg.run.name, cfg.io.seed)
     save_config_files(run_dir, cfg, config_yaml_path=config_path)
@@ -168,38 +192,47 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     m1 = np.array(geo.monitor1, dtype=float)
     m2 = np.array(geo.monitor2, dtype=float)
 
-    # ★更新点（誤差マイク）
+    # ★誤差点（= 制御したい点）
     err_mic = np.array(geo.error_mic, dtype=float)
-
-    # ★評価点（目的点）
-    tgt = np.array(geo.target_point, dtype=float)
 
     # =========================================================
     # RMT branch
     # =========================================================
     if cfg.rmt.enable:
-        # primary paths
-        P_err = make_air_path_ir(distance(pri, err_mic), fs, tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
-                                reflections=cfg.paths.primary.reflections)
-        P_tgt = make_air_path_ir(distance(pri, tgt), fs, tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
-                                reflections=cfg.paths.primary.reflections)
-        P_m1 = make_air_path_ir(distance(pri, m1), fs, tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
-                                reflections=cfg.paths.primary.reflections)
-        P_m2 = make_air_path_ir(distance(pri, m2), fs, tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
-                                reflections=cfg.paths.primary.reflections)
+        # primary paths (error_mic + monitors)
+        P_e = make_air_path_ir(
+            distance(pri, err_mic),
+            fs,
+            tail_ms=cfg.paths.primary.tail_ms,
+            add_lp=True,
+            reflections=cfg.paths.primary.reflections,
+        )
+        P_m1 = make_air_path_ir(
+            distance(pri, m1),
+            fs,
+            tail_ms=cfg.paths.primary.tail_ms,
+            add_lp=True,
+            reflections=cfg.paths.primary.reflections,
+        )
+        P_m2 = make_air_path_ir(
+            distance(pri, m2),
+            fs,
+            tail_ms=cfg.paths.primary.tail_ms,
+            add_lp=True,
+            reflections=cfg.paths.primary.reflections,
+        )
 
-        # secondary paths
-        G_err = _secondary_ir_at_distance(distance(sec, err_mic), fs, cfg)
-        G_tgt = _secondary_ir_at_distance(distance(sec, tgt), fs, cfg)
+        # secondary paths (error_mic + monitors)
+        G_e = _secondary_ir_at_distance(distance(sec, err_mic), fs, cfg)
         G_m1 = _secondary_ir_at_distance(distance(sec, m1), fs, cfg)
         G_m2 = _secondary_ir_at_distance(distance(sec, m2), fs, cfg)
 
         # identify secondary (teacher: err_mic)
         if cfg.secondary_id.enable:
-            Ghat_err = identify_secondary_path(true_s=G_err, fs=fs, Lhat=cfg.secondary_id.Lhat,
-                                              id_seconds=cfg.secondary_id.id_seconds, mu_id=cfg.secondary_id.mu_id,
-                                              snr_db=cfg.secondary_id.snr_db, band=cfg.secondary_id.band,
-                                              mild_nonlinear=cfg.secondary_id.mild_nonlinear, seed=cfg.io.seed + 101)
+            Ghat_e = identify_secondary_path(true_s=G_e, fs=fs, Lhat=cfg.secondary_id.Lhat,
+                                             id_seconds=cfg.secondary_id.id_seconds, mu_id=cfg.secondary_id.mu_id,
+                                             snr_db=cfg.secondary_id.snr_db, band=cfg.secondary_id.band,
+                                             mild_nonlinear=cfg.secondary_id.mild_nonlinear, seed=cfg.io.seed + 101)
             Ghat_m1 = identify_secondary_path(true_s=G_m1, fs=fs, Lhat=cfg.secondary_id.Lhat,
                                               id_seconds=cfg.secondary_id.id_seconds, mu_id=cfg.secondary_id.mu_id,
                                               snr_db=cfg.secondary_id.snr_db, band=cfg.secondary_id.band,
@@ -209,19 +242,31 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
                                               snr_db=cfg.secondary_id.snr_db, band=cfg.secondary_id.band,
                                               mild_nonlinear=cfg.secondary_id.mild_nonlinear, seed=cfg.io.seed + 103)
         else:
-            Ghat_err, Ghat_m1, Ghat_m2 = G_err.copy(), G_m1.copy(), G_m2.copy()
+            Ghat_e, Ghat_m1, Ghat_m2 = G_e.copy(), G_m1.copy(), G_m2.copy()
 
         # calibration for observation filters (teacher: error mic point)
-        cal = build_rmt_calibration_signals(
-            x_drive=x,
-            x_ref=x_ref, fs=fs,
-            P_e=P_err, P_m1=P_m1, P_m2=P_m2,
-            G_e=G_err, G_m1=G_m1, G_m2=G_m2,
-            Ghat_e=Ghat_err, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
-            calib_seconds=cfg.rmt.calib.seconds,
-            u_band=cfg.rmt.calib.u_band,
-            u_level=cfg.rmt.calib.u_level,
-            seed=cfg.io.seed + 2000,
+        cal = _call_with_optional_kwargs(
+            build_rmt_calibration_signals,
+            required_kwargs=dict(
+                x_ref=x_ref,
+                fs=fs,
+                P_e=P_e,
+                P_m1=P_m1,
+                P_m2=P_m2,
+                G_e=G_e,
+                G_m1=G_m1,
+                G_m2=G_m2,
+                Ghat_e=Ghat_e,
+                Ghat_m1=Ghat_m1,
+                Ghat_m2=Ghat_m2,
+                calib_seconds=cfg.rmt.calib.seconds,
+                u_band=cfg.rmt.calib.u_band,
+                u_level=cfg.rmt.calib.u_level,
+                seed=cfg.io.seed + 2000,
+            ),
+            optional_kwargs=dict(
+                x_drive=x,
+            ),
         )
 
         model_delay_samp = int(round(cfg.rmt.model_delay_ms * 1e-3 * fs))
@@ -247,53 +292,68 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             )
 
         # CONTROL: update at error_mic (RMT estimated error)
-        fx = fxlms_rmt_two_monitor_one_error(
-            x_drive=x,
-            x_ref=x_ref,
-            P_e=P_err, P_m1=P_m1, P_m2=P_m2,
-            G_e=G_err, G_m1=G_m1, G_m2=G_m2,
-            Ghat_e=Ghat_err, Ghat_m1=Ghat_m1, Ghat_m2=Ghat_m2,
-            o1=o1, o2=o2,
-            Lw=cfg.fxlms.Lw, mu0=cfg.fxlms.mu0, eps=cfg.fxlms.eps, leak=cfg.fxlms.leak,
-            clip_y=cfg.fxlms.clip_y, delta_max=cfg.fxlms.delta_max,
-            model_delay_samples=model_delay_samp,
+        fx = _call_with_optional_kwargs(
+            fxlms_rmt_two_monitor_one_error,
+            required_kwargs=dict(
+                x_ref=x_ref,
+                P_e=P_e,
+                P_m1=P_m1,
+                P_m2=P_m2,
+                G_e=G_e,
+                G_m1=G_m1,
+                G_m2=G_m2,
+                Ghat_e=Ghat_e,
+                Ghat_m1=Ghat_m1,
+                Ghat_m2=Ghat_m2,
+                o1=o1,
+                o2=o2,
+                Lw=cfg.fxlms.Lw,
+                mu0=cfg.fxlms.mu0,
+                eps=cfg.fxlms.eps,
+                leak=cfg.fxlms.leak,
+                clip_y=cfg.fxlms.clip_y,
+                delta_max=cfg.fxlms.delta_max,
+                model_delay_samples=model_delay_samp,
+            ),
+            optional_kwargs=dict(
+                x_drive=x,
+            ),
         )
 
-        # evaluate at target_point (true pressure)
+        # evaluate at error_mic only
         y = fx["y"]
-        d_tgt = _convolve_N(x, P_tgt, N)
-        y_to_tgt = _convolve_N(y, G_tgt, N)
-        e_true_tgt = d_tgt + y_to_tgt
-
-        # also evaluate at update point (true & estimated)
         d_err = fx["d_e"]
         e_true_err = fx["e_true"]
         e_hat_err = fx["e_hat"]
 
         ev = {}
         if cfg.analysis.make_plots:
-            # ★プロットは「目的点」だけ（あなたの要望）
-            ev = evaluate_and_plot(d_tgt, e_true_tgt, fs, title_prefix=f"RMT-ANC TARGET_POINT [{cfg.run.name}]")
+            ev = evaluate_and_plot(d_err, e_true_err, fs, title_prefix=f"RMT-ANC ERROR_MIC [{cfg.run.name}]")
 
         arrays: Dict[str, Any] = {
-            "x": x, "x_ref": x_ref,
-            "y": y, "w": fx["w"],
+            "x": x,
+            "x_ref": x_ref,
+            "y": y,
+            "w": fx["w"],
 
-            # update point
             "d_error_mic": d_err,
             "e_true_error_mic": e_true_err,
             "e_hat_error_mic": e_hat_err,
 
-            # target point
-            "d_target_point": d_tgt,
-            "e_true_target_point": e_true_tgt,
+            "P_error_mic": P_e,
+            "P_m1": P_m1,
+            "P_m2": P_m2,
 
-            # paths
-            "P_error_mic": P_err, "P_target_point": P_tgt, "P_m1": P_m1, "P_m2": P_m2,
-            "G_error_mic": G_err, "G_target_point": G_tgt, "G_m1": G_m1, "G_m2": G_m2,
-            "Ghat_error_mic": Ghat_err, "Ghat_m1": Ghat_m1, "Ghat_m2": Ghat_m2,
+            "G_error_mic": G_e,
+            "G_m1": G_m1,
+            "G_m2": G_m2,
 
-            "o1": o1, "o2": o2,
+            "Ghat_error_mic": Ghat_e,
+            "Ghat_m1": Ghat_m1,
+            "Ghat_m2": Ghat_m2,
+
+            "o1": o1,
+            "o2": o2,
             "model_delay_samp": np.array([model_delay_samp], dtype=np.int64),
         }
 
@@ -307,7 +367,6 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
             save_wav(run_dir, "input_x_ref.wav", x_ref, fs)
             save_wav(run_dir, "error_mic_true.wav", e_true_err, fs)
             save_wav(run_dir, "error_mic_hat.wav", e_hat_err, fs)
-            save_wav(run_dir, "target_point_true.wav", e_true_tgt, fs)
 
         if cfg.analysis.make_plots:
             save_all_figures(run_dir, prefix="rmt")
@@ -324,13 +383,14 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     # =========================================================
     # baseline paths (simple single-point P/S still available)
     # ただし「更新点/評価点の分離」をしたいので、距離ベースで構築します。
-    P_err = make_air_path_ir(distance(pri, err_mic), fs, tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
-                             reflections=cfg.paths.primary.reflections)
-    P_tgt = make_air_path_ir(distance(pri, tgt), fs, tail_ms=cfg.paths.primary.tail_ms, add_lp=True,
-                             reflections=cfg.paths.primary.reflections)
-
+    P_err = make_air_path_ir(
+        distance(pri, err_mic),
+        fs,
+        tail_ms=cfg.paths.primary.tail_ms,
+        add_lp=True,
+        reflections=cfg.paths.primary.reflections,
+    )
     S_err = _secondary_ir_at_distance(distance(sec, err_mic), fs, cfg)
-    S_tgt = _secondary_ir_at_distance(distance(sec, tgt), fs, cfg)
 
     # estimate secondary for update point
     if cfg.secondary_id.enable:
@@ -348,18 +408,23 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         S_hat_err = S_err.copy()
 
     # run FXLMS updating at error_mic
-    fx = fxlms_nlms_vector(
-        x_drive=x,
-        x_ref=x_ref,
-        P=P_err,
-        S_true=S_err,
-        S_hat=S_hat_err,
-        Lw=cfg.fxlms.Lw,
-        mu0=cfg.fxlms.mu0,
-        eps=cfg.fxlms.eps,
-        leak=cfg.fxlms.leak,
-        clip_y=cfg.fxlms.clip_y,
-        delta_max=cfg.fxlms.delta_max,
+    fx = _call_with_optional_kwargs(
+        fxlms_nlms_vector,
+        required_kwargs=dict(
+            x_ref=x_ref,
+            P=P_err,
+            S_true=S_err,
+            S_hat=S_hat_err,
+            Lw=cfg.fxlms.Lw,
+            mu0=cfg.fxlms.mu0,
+            eps=cfg.fxlms.eps,
+            leak=cfg.fxlms.leak,
+            clip_y=cfg.fxlms.clip_y,
+            delta_max=cfg.fxlms.delta_max,
+        ),
+        optional_kwargs=dict(
+            x_drive=x,
+        ),
     )
 
     y = fx["y"]
@@ -367,34 +432,20 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     e_true_err = fx["e"]
     w = fx["w"]
 
-    # evaluate at target point using TRUE paths
-    d_tgt = _convolve_N(x, P_tgt, N)
-    y_to_tgt = _convolve_N(y, S_tgt, N)
-    e_true_tgt = d_tgt + y_to_tgt
-
     ev = {}
     if cfg.analysis.make_plots:
-        # ★プロットは「目的点」だけ（あなたの要望）
-        ev = evaluate_and_plot(d_tgt, e_true_tgt, fs, title_prefix=f"BASELINE TARGET_POINT [{cfg.run.name}]")
+        ev = evaluate_and_plot(d_err, e_true_err, fs, title_prefix=f"BASELINE ERROR_MIC [{cfg.run.name}]")
 
     arrays: Dict[str, Any] = {
-        "x": x, "x_ref": x_ref,
-        "y": y, "w": w,
-
-        # update point
+        "x": x,
+        "x_ref": x_ref,
+        "y": y,
+        "w": w,
         "d_error_mic": d_err,
         "e_true_error_mic": e_true_err,
-
-        # target point
-        "d_target_point": d_tgt,
-        "e_true_target_point": e_true_tgt,
-
-        # paths
         "P_error_mic": P_err,
-        "P_target_point": P_tgt,
         "S_error_mic": S_err,
         "S_hat_error_mic": S_hat_err,
-        "S_target_point": S_tgt,
     }
     for k, v in ref_meta.items():
         arrays[k] = v
@@ -405,7 +456,6 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
         save_wav(run_dir, "input_x.wav", x, fs)
         save_wav(run_dir, "input_x_ref.wav", x_ref, fs)
         save_wav(run_dir, "error_mic_true.wav", e_true_err, fs)
-        save_wav(run_dir, "target_point_true.wav", e_true_tgt, fs)
 
     if cfg.analysis.make_plots:
         save_all_figures(run_dir, prefix="baseline")

@@ -66,12 +66,16 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
     io_raw = _require(raw, "io")
 
     ref_raw = (io_raw.get("reference", {}) or {})
+    # band は [f_lo, f_hi] か null を許可（null の場合は帯域制限なし）
+    if "band" in ref_raw and ref_raw.get("band") is None:
+        ref_band = None
+    else:
+        ref_band = _as_band("io.reference.band", ref_raw.get("band", None), default=(30.0, 3000.0))
     reference = ReferenceConfig(
         enable=bool(ref_raw.get("enable", False)),
         snr_db=float(ref_raw.get("snr_db", 25.0)),
         extra_delay_ms=float(ref_raw.get("extra_delay_ms", 0.0)),
-        band=_as_band("io.reference.band", ref_raw.get("band", None), default=(30.0, 3000.0))
-        if ref_raw.get("band", "exists") is not None else None,  # band: null を許可したい場合
+        band=ref_band,
     )
 
     io = IOConfig(
@@ -140,18 +144,15 @@ def load_experiment_config(config_path: str | Path) -> Tuple[ExperimentConfig, P
         mild_nonlinear=float(sid_raw.get("mild_nonlinear", 0.0)),
     )
 
-    # geometry (★命名変更点)
+    # geometry
     geo_raw = _require(raw, "geometry")
     geometry = GeometryConfig(
         secondary_source=_as_float_pair("geometry.secondary_source", _require(geo_raw, "secondary_source")),
         monitor1=_as_float_pair("geometry.monitor1", _require(geo_raw, "monitor1")),
         monitor2=_as_float_pair("geometry.monitor2", _require(geo_raw, "monitor2")),
 
-        # ★更新点
+        # ★制御・評価・更新を行う誤差マイク（RMT on/off どちらでも同じ点を使う）
         error_mic=_as_float_pair("geometry.error_mic", _require(geo_raw, "error_mic")),
-
-        # ★評価点
-        target_point=_as_float_pair("geometry.target_point", _require(geo_raw, "target_point")),
 
         primary_source=_as_float_pair("geometry.primary_source", _require(geo_raw, "primary_source")),
         reference_mic=_as_float_pair("geometry.reference_mic", geo_raw["reference_mic"]) if "reference_mic" in geo_raw else None,

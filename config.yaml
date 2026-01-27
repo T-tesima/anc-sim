@@ -78,9 +78,6 @@ geometry:
   # ★更新に使う誤差マイク（update point）
   error_mic:    [0.40, 0.0]
 
-  # ★本当に音を下げたい目的点（評価点）
-  target_point: [0.40, 0.0]   # 例: [0.40, 0.10] にズラして影響を見る
-
 rmt:
   enable: false
   J: 128

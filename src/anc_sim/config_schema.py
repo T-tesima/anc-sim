@@ -20,8 +20,8 @@ class ReferenceConfig:
     enable: bool = False
     snr_db: float = 25.0
     extra_delay_ms: float = 0.0
-    # None にできるようにしたい場合は Optional[Tuple[float,float]] に変更してください
-    band: Tuple[float, float] = (30.0, 3000.0)
+    # None なら帯域制限しない
+    band: Optional[Tuple[float, float]] = (30.0, 3000.0)
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class IOConfig:
     save_error_wav: bool = True
 
     # Input source selection
-    source: str = "wav"  # "wav" or "pink"
+    source: str = "wav"  # "wav" / "pink" / "white"
     pink_band: Tuple[float, float] = (30.0, 1500.0)
     pink_level: float = 0.8
 
@@ -134,14 +134,10 @@ class GeometryConfig:
     monitor1: Tuple[float, float]
     monitor2: Tuple[float, float]
 
-    # ★フィルタ更新に使う「誤差マイク」（= update_mic の正式名称）
-    #   - RMT=true  : 推定誤差 e_hat を作って更新する点（teacher/target for observation filters もここ）
+    # ★誤差マイク（更新点）
+    #   - RMT=true  : 推定誤差 e_hat を作って更新する点（観測フィルタのteacher/targetもここ）
     #   - RMT=false : 実誤差 e をそのまま使って更新する点
     error_mic: Tuple[float, float]
-
-    # ★制御したい「目的点」（評価点）
-    #   - ここは更新には使わず、性能評価（真の音圧）に使う
-    target_point: Tuple[float, float]
 
     # primary noise source position
     primary_source: Tuple[float, float]
