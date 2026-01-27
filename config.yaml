@@ -78,12 +78,12 @@ geometry:
   error_mic:    [0.40, 0.0]
 
   error_mic_schedule:
-  enable: true
-  dwell_seconds: 20.0
-  positions:
-    - [0.40, 0.00]
-    - [0.80, 0.00]
-    - [1.60, 0.00]
+    enable: true
+    dwell_seconds: 20.0
+    positions:
+      - [0.40, 0.0]
+      - [0.80, 0.0]
+      - [1.60, 0.0]
 
 rmt:
   enable: true
