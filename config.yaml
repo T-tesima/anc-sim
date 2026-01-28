@@ -24,7 +24,7 @@ io:
 
 fxlms:
   Lw: 512
-  mu0: 0.01
+  mu0: 0.1
   eps: 1.0e-6
   leak: 1.0e-5
   clip_y: 1.0
@@ -71,7 +71,6 @@ geometry:
   primary_source:  [-0.90, 0.0]
   reference_mic: [-0.80, 0.0]
   secondary_source: [0.0, 0.0]
-
   monitor1: [0.20, 0.10]
   monitor2: [0.20, -0.10]
 
@@ -82,18 +81,19 @@ geometry:
     post_settle_seconds: 10.0     # 収束後10秒待つ
 
     # 収束判定(A)
-    delta_db: 1.0
-    hold_seconds: 1.0
+    delta_db: 0.5
+    hold_seconds: 0.2
     tail_seconds: 5.0
     rms_win_seconds: 0.20
     rms_hop_seconds: 0.02
 
     # positions
     positions:
-      - [0.40, 0.00]
-      - [0.50, 0.00]
-      - [0.60, 0.00]
-
+      - [0.80, 0.0]
+      - [0.70, 0.0]
+      - [0.60, 0.0]
+      - [0.50, 0.0]
+      - [0.40, 0.0]
     # fixedモード互換（mode: fixed のときだけ使われる）
     dwell_seconds: 20.0
 
