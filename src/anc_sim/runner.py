@@ -36,11 +36,26 @@ def run_from_config(cfg: ExperimentConfig, config_path: Path) -> Dict[str, Any]:
     x_ref, ref_meta = build_reference_signal(x_source=x, fs=fs, cfg=cfg, gp=gp)
 
     # run pipeline
+    summary_path = run_dir / "summary.txt"
     if cfg.rmt.enable:
-        evaluation, arrays_core, arrays_diag = run_rmt_pipeline(x=x, x_ref=x_ref, fs=fs, cfg=cfg, gp=gp)
+        evaluation, arrays_core, arrays_diag = run_rmt_pipeline(
+            x=x,
+            x_ref=x_ref,
+            fs=fs,
+            cfg=cfg,
+            gp=gp,
+            summary_path=summary_path,
+        )
         prefix = "rmt"
     else:
-        evaluation, arrays_core, arrays_diag = run_baseline_pipeline(x=x, x_ref=x_ref, fs=fs, cfg=cfg, gp=gp)
+        evaluation, arrays_core, arrays_diag = run_baseline_pipeline(
+            x=x,
+            x_ref=x_ref,
+            fs=fs,
+            cfg=cfg,
+            gp=gp,
+            summary_path=summary_path,
+        )
         prefix = "baseline"
 
     # attach reference metadata (P_ref etc.)

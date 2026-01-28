@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict
+from pathlib import Path
 import numpy as np
 
 from anc_sim.config_schema import ExperimentConfig
@@ -20,6 +21,7 @@ def run_baseline_pipeline(
     fs: int,
     cfg: ExperimentConfig,
     gp: GeometryPoints,
+    summary_path: Path | None = None,
 ) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     """
     Returns:
@@ -66,7 +68,13 @@ def run_baseline_pipeline(
 
     evaluation: Dict[str, Any] = {}
     if cfg.analysis.make_plots:
-        evaluation = evaluate_and_plot(d_err, e_true_err, fs, title_prefix=f"BASELINE ERROR_MIC [{cfg.run.name}]")
+        evaluation = evaluate_and_plot(
+            d_err,
+            e_true_err,
+            fs,
+            title_prefix=f"BASELINE ERROR_MIC [{cfg.run.name}]",
+            summary_path=summary_path,
+        )
 
     arrays_core: Dict[str, Any] = {
         "x": x,

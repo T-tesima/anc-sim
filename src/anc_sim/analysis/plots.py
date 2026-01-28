@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import Optional, Dict, Any, Tuple, List
+from pathlib import Path
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -97,6 +98,7 @@ def evaluate_and_plot(
     delta_db: float = 1.0,
     hold_seconds: float = 1.0,
     tail_seconds: float = 5.0,
+    summary_path: Optional[Path] = None,
 ) -> dict:
     # --- learning curves (RMS over time) ---
     rms_d, t = frame_rms(d, fs)
@@ -234,6 +236,51 @@ def evaluate_and_plot(
     att_db_bb = 20 * np.log10(_rms(e) / _rms(d))
     print(f"Broadband attenuation (e vs d): {att_db_bb:.2f} dB (negative is good)")
 
+    # =========================================================
+    # --- comment-style summary (positions / convergence / attenuation) ---
+    # =========================================================
+    summary_lines = []
+    if pos_list is not None:
+        pos_arr = np.asarray(pos_list, dtype=float)
+        line = f"# positions: {pos_arr.tolist()}"
+        summary_lines.append(line)
+        print(line)
+        if conv_info and isinstance(conv_info, dict):
+            segs = conv_info.get("segments", [])
+            for seg in segs:
+                k = int(seg.get("pos_k", -1))
+                t_start = float(seg.get("t_start", 0.0))
+                t_end = float(seg.get("t_end", 0.0))
+                t_conv = seg.get("converged_t", None)
+
+                if t_conv is None:
+                    t_conv_str = "N/A"
+                    att_10s_str = "N/A"
+                else:
+                    t_conv = float(t_conv)
+                    t_conv_str = f"{t_conv - t_start:.3f}s"
+                    t0 = t_conv
+                    t1 = min(t_conv + 10.0, t_end)
+                    idx = np.where((t >= t0) & (t < t1))[0]
+                    if len(idx) == 0:
+                        att_10s_str = "N/A"
+                    else:
+                        att_10s = float(np.mean(att_db_t[idx]))
+                        att_10s_str = f"{att_10s:.2f} dB"
+
+                if 0 <= k < len(pos_arr):
+                    pos_k = [float(pos_arr[k][0]), float(pos_arr[k][1])]
+                else:
+                    pos_k = None
+                line = f"# pos[{k}]={pos_k} t_to_converge={t_conv_str} att_10s_after={att_10s_str}"
+                summary_lines.append(line)
+                print(line)
+
+        if summary_path is not None and summary_lines:
+            with summary_path.open("w", encoding="utf-8") as f:
+                for line in summary_lines:
+                    f.write(f"{line}\n")
+
     out = {
         "att_db_time": att_db_t,
         "t_time": t,
@@ -242,6 +289,7 @@ def evaluate_and_plot(
         "L_e": L_e,
         "L_diff": L_diff,
         "att_db_broadband": att_db_bb,
+        "summary_lines": summary_lines,
     }
     if conv_info:
         out["convergence"] = conv_info

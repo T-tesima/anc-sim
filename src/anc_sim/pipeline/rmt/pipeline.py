@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Tuple
+from pathlib import Path
 import numpy as np
 
 from anc_sim.config_schema import ExperimentConfig
@@ -20,6 +21,7 @@ def run_rmt_pipeline(
     fs: int,
     cfg: ExperimentConfig,
     gp: GeometryPoints,
+    summary_path: Path | None = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     """
     Returns:
@@ -52,6 +54,7 @@ def run_rmt_pipeline(
             delta_db=cfg.geometry.error_mic_schedule.delta_db,
             hold_seconds=cfg.geometry.error_mic_schedule.hold_seconds,
             tail_seconds=cfg.geometry.error_mic_schedule.tail_seconds,
+            summary_path=summary_path,
         )
 
     arrays_core: Dict[str, Any] = {
