@@ -6,7 +6,7 @@ from datetime import datetime
 import json
 import re
 import shutil
-from typing import Any, Dict
+from typing import Any, Dict, Iterable, Tuple
 
 import numpy as np
 import soundfile as sf
@@ -19,12 +19,23 @@ def _slug(s: str) -> str:
     return s[:80] if len(s) > 80 else s
 
 
-def make_run_dir(results_root: str | Path, condition_name: str, seed: int) -> Path:
+def _format_error_mic_positions(positions: Iterable[Tuple[float, float]]) -> str:
+    parts = []
+    for x, y in positions:
+        parts.append(f"[{x:.2f}, {y:.2f}]")
+    return ", ".join(parts) if parts else "[]"
+
+
+def make_run_dir(results_root: str | Path,
+                 condition_name: str,
+                 seed: int,
+                 error_mic_positions: Iterable[Tuple[float, float]] | None = None) -> Path:
     results_root = Path(results_root)
     results_root.mkdir(parents=True, exist_ok=True)
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_id = f"{ts}_{_slug(condition_name)}_seed{seed:03d}"
+    ts = datetime.now().strftime("%m%d_%H%M")
+    pos_str = _format_error_mic_positions(error_mic_positions or [])
+    run_id = f"{ts}_{pos_str}"
 
     run_dir = results_root / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
